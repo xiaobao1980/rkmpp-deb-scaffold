@@ -66,7 +66,8 @@ gh workflow run build.yml --ref main -f distro=all -f release_tag=v<版本>   # 
 gh workflow run build-openeuler-hwaccel.yml --ref main                      # openEuler tar.gz
 ```
 
-Actions 运行记录由 `cleanup-runs.yml` 每周日自动清理：失败/取消的 run 留 14 天、成功的留
-90 天（与 artifact 保留期对齐），Release 附件不受影响；也可手动触发自定义天数。
+Actions 运行记录用 `cleanup-runs.yml` 手动整清（与 armbian-custom-builds 同款做法）：
+触发时在 confirm 输入 `YES` 才会删除全部「已完成」的 run（不可逆，自动跳过进行中与自身）。
+注意删 run 会连带删其 logs 与 artifacts；Release 附件不受影响。
 
 版本 pin、镜像换源、国内加速等 18 个变量与全部设计决策见 [说明书.md](说明书.md) §6.1 / §0。
