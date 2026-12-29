@@ -132,8 +132,10 @@ jobs:
             {"distro":"resolute","base_image":"ubuntu:resolute@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"},
             {"distro":"deepin25","base_image":"linuxdeepin/deepin:crimson-arm64@sha256:85cb7e3ee7d4c4eaf3bc71b28de61c08331c98c3c34128518c1506a6195c32df"}
           ]'
+          # GITHUB_OUTPUT 按行解析，多行 JSON 直接 echo 会被当成多条键值对（distro=all
+          # 首跑即挂在此）；统一走 python 单行化输出，顺带完成 JSON 语法自校验。
           if [ "$DISTRO" = "all" ]; then
-            echo "matrix=$ALL" >> "$GITHUB_OUTPUT"
+            echo "matrix=$(echo "$ALL" | python3 -c "import json,sys; print(json.dumps(json.load(sys.stdin)))")" >> "$GITHUB_OUTPUT"
           else
             echo "matrix=$(echo "$ALL" | python3 -c "import json,sys; m=json.load(sys.stdin); print(json.dumps([x for x in m if x['distro']=='$DISTRO']))")" >> "$GITHUB_OUTPUT"
           fi
