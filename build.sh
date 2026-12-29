@@ -60,17 +60,21 @@ RGA_TARBALL="${RGA_TARBALL:-/src/vendor/rga-jellyfin-rga.tar.gz}"
 # 不打这个补丁，mpv 里根本没有 --hwdec=rkmpp，整个包等于白做。
 MPV_RKMPP_PATCH="${MPV_RKMPP_PATCH:-/src/patches/mpv-rkmpp-hwdec.patch}"
 
-# ffmpeg-rockchip 的 10bit pitch 补丁（上游 8.1/9.0 分支均未修，2026-12 实测确认）：
-# rkmpp_export_frame() 对 NV15/NV20 直接把 MPP 的 hor_stride（像素数）当 DRM pitch
-# （字节数）用，planes[1].offset 与 linesize 全部错位 → 10bit 零拷贝偏蓝、拷回在
-# imgutils.c 断言失败。mpv 补丁 2/3 段刚把 NV15/NV20 支持加进来，这条是配套的地基。
-FFMPEG_10BIT_PATCH="${FFMPEG_10BIT_PATCH:-/src/patches/ffmpeg-rkmpp-10bit-pitch.patch}"
+# ffmpeg-rockchip 的 10bit pitch 补丁：rev 4~9 曾默认打，rev 10 起默认停用。
+# dmabuf dump 实锤（CM3588，3840x2160 10bit）：MPP 的 hor_stride 对 NV15 返回的
+# 4864 已经是「行字节数」（4800 数据 + 64 padding），<<=1 反而把 pitch 翻倍成
+# 9728、UV offset 错到缓冲外（buffer size=18911232=4864×3888），是 -9 之前
+# 拷回段错误的真凶；不打补丁时 export 原生 pitch=4864、offset=4864×2160 与
+# 缓冲布局完全自洽。当年「不打就断言失败」疑为并发 mpv 争用 MPP 的误诊。
+# 补丁文件保留备查；需要回退时显式传 FFMPEG_10BIT_PATCH=<路径> 重新启用。
+FFMPEG_10BIT_PATCH="${FFMPEG_10BIT_PATCH:-}"
 
 # ffmpeg 拷回 NV15→P010 补丁：hwcontext_rkmpp.c 的 transfer_get_formats 只报
 # sw_format（10bit 即 nv15），而 mpv 0.41 的 fmt-conversion 没有 AV_PIX_FMT_NV15
 # 映射 → rkmpp-copy 对 10bit 拷回协商必失败、静默回落软解（RK3588 上 4K60 软解
-# 548-664% CPU 卡顿，2026-12-29 CM3588 实测）。补丁给 transfer 追加解包等价的
-# P010 目标并实现 32bit-packed→16bit 解包，mpv 端零改动即可真硬解。
+# 548-664% CPU 卡顿，2026-12-29 CM3588 实测）。补丁在 sw=nv15 时把 P010 顶到
+# 列表首位（mpv get_sw_format 取首个非零 imgfmt）并实现 15bpp 位流→16bit 高位
+# 对齐解包（样本 <<6），mpv 端零改动即可真硬解。
 FFMPEG_COPY_PATCH="${FFMPEG_COPY_PATCH:-/src/patches/ffmpeg-rkmpp-copy-p010.patch}"
 
 # wayland：libwayland-client/cursor/egl 用发行版自带的（bookworm 1.21，满足 mpv 的 >=1.21）。
@@ -219,16 +223,20 @@ echo "[3/8] ffmpeg-rockchip ($FFMPEG_REF → $FFMPEG_LIBDIR)"
 echo "============================================================"
 git_clone_ref "$FFMPEG_URL" "$FFMPEG_REF" ffmpeg
 pin_record ffmpeg ffmpeg "$FFMPEG_REF"
-# 10bit pitch 补丁：apply --check 门禁同 mpv 补丁，上游若自行修了这段就 fail 出声，
-# 提醒删补丁而不是静默双重左移（NV15/NV20 pitch 翻四倍比不修还坏）。
-[ -f "$FFMPEG_10BIT_PATCH" ] || { echo "FATAL: 找不到 10bit pitch 补丁 $FFMPEG_10BIT_PATCH"; exit 1; }
-if ! git -C ffmpeg apply --check "$FFMPEG_10BIT_PATCH" 2>/dev/null; then
-  echo "FATAL: 10bit pitch 补丁打不到 $FFMPEG_REF 上（上游已修或代码漂移，需人工核对）"
-  git -C ffmpeg apply --check --verbose "$FFMPEG_10BIT_PATCH" || true
-  exit 1
+# 10bit pitch 补丁（rev 10 起默认停用，见文件头注释）：显式传路径才打；
+# apply --check 门禁同 mpv 补丁，上游若自行修了这段就 fail 出声。
+if [ -n "$FFMPEG_10BIT_PATCH" ]; then
+  [ -f "$FFMPEG_10BIT_PATCH" ] || { echo "FATAL: 找不到 10bit pitch 补丁 $FFMPEG_10BIT_PATCH"; exit 1; }
+  if ! git -C ffmpeg apply --check "$FFMPEG_10BIT_PATCH" 2>/dev/null; then
+    echo "FATAL: 10bit pitch 补丁打不到 $FFMPEG_REF 上（上游已修或代码漂移，需人工核对）"
+    git -C ffmpeg apply --check --verbose "$FFMPEG_10BIT_PATCH" || true
+    exit 1
+  fi
+  git -C ffmpeg apply "$FFMPEG_10BIT_PATCH"
+  echo "[补丁] ffmpeg 10bit NV15/NV20 pitch 已修正（显式启用）"
+else
+  echo "[补丁] 10bit pitch 补丁已停用（hor_stride 原生即字节行距，<<=1 是错的双重翻倍）"
 fi
-git -C ffmpeg apply "$FFMPEG_10BIT_PATCH"
-echo "[补丁] ffmpeg 10bit NV15/NV20 pitch 已修正"
 # 拷回 P010 补丁：与 pitch 补丁改不同文件（hwcontext_rkmpp.c vs rkmppdec.c），
 # 顺序无依赖；同样 apply --check 门禁，上游自行支持 nv15 拷回时 fail 出声。
 [ -f "$FFMPEG_COPY_PATCH" ] || { echo "FATAL: 找不到拷回 P010 补丁 $FFMPEG_COPY_PATCH"; exit 1; }
@@ -247,13 +255,15 @@ FFHASH="$(git -C ffmpeg rev-parse --short HEAD)"
 # 为什么必须有它：2026-11-03 收掉输入侧浮点时，pin 没变、源码没变，但产物字节变了
 # （mpp 的 git 装饰被归一，见说明书 §11.7）。版本号不动的话就是「同号不同字节」，
 # apt 不会认为需要升级，用户也没法靠版本号判断手里是哪份。
-# 兜底值必须与 Dockerfile ARG / workflow 默认一致（=9）：绕过容器直接跑本脚本时，
+# 兜底值必须与 Dockerfile ARG / workflow 默认一致（=10）：绕过容器直接跑本脚本时，
 # 回落到旧值会产出与历史同号不同字节的包（§11.6 治理过的事故形态）。
 # 3 = 发行版矩阵化；4 = ffmpeg 10bit NV15/NV20 pitch 补丁进栈；5 = 去 Conflicts 共存形态；
 # 7 = ffmpeg 拷回列表追加 P010（实测无效：mpv 取列表第一项，命中的仍是 generic NV15）；
 # 8 = P010 顶到拷回列表首位（有效，但自带 32bit unpack 越界读段错误）；
-# 9 = 删 unpack：MPP 10bit 实为 16bit/样本高对齐，与 P010 同布局，原样拷回即可。
-REV="${PKG_REV:-9}"
+# 9 = 删 unpack 原样 av_frame_copy（实测仍 2/3 段错误：pitch 已错翻倍，按 7680 行拷越界）。
+# 10 = 撤销 pitch<<=1（dmabuf dump 证实 MPP 10bit 输出即标准 NV15 15bpp 位流，
+#      hor_stride 原生为行字节）+ 真 15bpp→P010 高位对齐解包（样本 <<6）。
+REV="${PKG_REV:-10}"
 echo "${FFDATE}-${REV}" > /VERSION
 echo "ffmpeg 上游提交: $FFHASH ($FFDATE) → 包版本 $(cat /VERSION)"
 

@@ -63,8 +63,10 @@ ARG WLP_TAG=1.44
 # 6 = mpv 默认 hwdec 改 rkmpp-copy（bf2c6b3）。
 # 7 = ffmpeg 拷回列表追加 P010（无效：mpv 拷回协商取列表第一项，仍命中 generic NV15）。
 # 8 = P010 顶到拷回列表首位（自带 unpack 越界读段错误，废弃）。
-# 9 = 删 unpack 走原样 av_frame_copy：修 rkmpp-copy 10bit 回落软解，CM3588 实测。
-ARG PKG_REV=9
+# 9 = 删 unpack 走原样 av_frame_copy（实测仍 2/3 段错误：pitch 已错翻倍，按 7680 行拷越界）。
+# 10 = 撤销 pitch<<=1（dmabuf dump 证实 MPP 10bit 输出即标准 NV15 15bpp 位流，
+#      hor_stride 原生为行字节 4864）+ 真 15bpp→P010 高位对齐解包；pitch 补丁默认停用。
+ARG PKG_REV=10
 
 # 源地址也做成 build-arg：国内构建或镜像失效时不用改 Dockerfile / build.sh，
 # 直接 --build-arg RGA_URL=... 换源即可（rga 的 GitHub 仓库已 404，只能走 gitee）。
