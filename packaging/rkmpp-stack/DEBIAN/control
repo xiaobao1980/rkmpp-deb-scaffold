@@ -5,7 +5,6 @@ Priority: optional
 Architecture: arm64
 Maintainer: local-build <noreply@local>
 Depends: @SYSTEM_DEPS@
-Conflicts: librockchip-mpp1, librockchip-mpp-dev
 Description: Rockchip MPP/RGA + ffmpeg-rockchip 硬解运行栈（vendor 内核）
  内含 MPP（jellyfin-mpp）、librga（jellyfin-rga）与
  nyanmisaka/ffmpeg-rockchip（--enable-rkmpp --enable-rkrga，shared），
@@ -17,3 +16,8 @@ Description: Rockchip MPP/RGA + ffmpeg-rockchip 硬解运行栈（vendor 内核�
  Depends 由构建机 SONAME 反查生成；装前核对包内
  /usr/local/share/rkmpp-stack/build-info 的 DISTRO= 与本发行版一致。
  装后请运行：sudo rkmpp-verify
+ 注：与发行版 librockchip-mpp1 可共存（本包库在 /usr/local，无文件重叠；
+ ldconfig 搜索序 /usr/local/lib 在前，加载的即本包 jellyfin 补丁版，ABI 兼容）。
+ 勿再声明 Conflicts——deepin crimson 发行版 libavcodec60 硬依赖
+ librockchip-mpp1，一旦互斥 apt 会把 kwin/dde-cc/pulseaudio 等桌面全家
+ 级联移除（2026-12-29 CM3588 母本首启黑屏事故实证）。
