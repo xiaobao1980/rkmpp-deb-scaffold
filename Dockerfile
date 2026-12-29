@@ -59,7 +59,11 @@ ARG WLP_TAG=1.44
 # 3 = 发行版矩阵化：原生基座编译、Depends 由构建机 SONAME 反查、包内 build-info、文件名带发行版。
 # 4 = ffmpeg 打上 10bit NV15/NV20 pitch 补丁（patches/ffmpeg-rkmpp-10bit-pitch.patch，上游未修）：
 #     deb 内容变了，按 §11.6 纪律必须递增 REV，避免同号不同字节。
-ARG PKG_REV=4
+# 5 = 去掉两包全部 Conflicts（crimson 桌面级联卸载事故修复，见 ac72ba8）。
+# 6 = mpv 默认 hwdec 改 rkmpp-copy（bf2c6b3）。
+# 7 = ffmpeg 拷回 NV15→P010 输出（patches/ffmpeg-rkmpp-copy-p010.patch）：
+#     修 rkmpp-copy 对 10bit 回落软解，CM3588 实测驱动。
+ARG PKG_REV=7
 
 # 源地址也做成 build-arg：国内构建或镜像失效时不用改 Dockerfile / build.sh，
 # 直接 --build-arg RGA_URL=... 换源即可（rga 的 GitHub 仓库已 404，只能走 gitee）。

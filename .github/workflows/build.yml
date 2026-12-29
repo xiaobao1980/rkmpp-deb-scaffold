@@ -86,7 +86,7 @@ on:
       pkg_rev:
         description: "PKG_REV（debian revision；改打包逻辑而不改上游时递增）"
         required: false
-        default: "4"
+        default: "7"
         type: string
       artifact_retention:
         description: "产物保留天数"
@@ -159,7 +159,7 @@ jobs:
       LIBPLACEBO_TAG: ${{ inputs.libplacebo_tag || 'v6.338.2' }}
       LDI_TAG: ${{ inputs.ldi_tag || '0.1.1' }}
       WLP_TAG: ${{ inputs.wlp_tag || '1.44' }}
-      PKG_REV: ${{ inputs.pkg_rev || '4' }}
+      PKG_REV: ${{ inputs.pkg_rev || '7' }}
       MPP_URL: ${{ inputs.mpp_url || 'https://github.com/nyanmisaka/mpp.git' }}
       RGA_URL: ${{ inputs.rga_url || 'https://gitee.com/nyanmisaka/rga.git' }}
       FFMPEG_URL: ${{ inputs.ffmpeg_url || 'https://github.com/nyanmisaka/ffmpeg-rockchip.git' }}

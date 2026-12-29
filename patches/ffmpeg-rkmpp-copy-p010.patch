@@ -1,0 +1,61 @@
+diff --git a/libavutil/hwcontext_rkmpp.c b/libavutil/hwcontext_rkmpp.c
+index d62f67e..43dc236 100644
+--- a/libavutil/hwcontext_rkmpp.c
++++ b/libavutil/hwcontext_rkmpp.c
+@@ -486,17 +486,43 @@ static int rkmpp_transfer_get_formats(AVHWFramesContext *ctx,
+ {
+     enum AVPixelFormat *pix_fmts;
+ 
+-    pix_fmts = av_malloc_array(2, sizeof(*pix_fmts));
++    pix_fmts = av_malloc_array(3, sizeof(*pix_fmts));
+     if (!pix_fmts)
+         return AVERROR(ENOMEM);
+ 
+     pix_fmts[0] = ctx->sw_format;
+     pix_fmts[1] = AV_PIX_FMT_NONE;
++    /* rk3588-copy-p010: NV15 是 32bit packed 的 10-bit 布局，下游播放器
++     * （如 mpv 0.41）没有对应 sw 映射，只报 nv15 会让拷回协商直接失败、
++     * 回落软解。追加解包等价的 P010 作为可选目标。 */
++    if (ctx->sw_format == AV_PIX_FMT_NV15) {
++        pix_fmts[1] = AV_PIX_FMT_P010;
++        pix_fmts[2] = AV_PIX_FMT_NONE;
++    }
+ 
+     *formats = pix_fmts;
+     return 0;
+ }
+ 
++/* NV15 每个 10-bit 样本占一个 LE 32bit 字（高 2 位为 padding），
++ * 逐样本重排成 16-bit LE 即为 P010；Y 平面 w 个/行，UV 平面 w 个/行。 */
++static int rkmpp_unpack_p010(const AVFrame *dst, const AVFrame *map)
++{
++    for (int y = 0; y < dst->height; y++) {
++        const uint8_t *s = map->data[0] + (ptrdiff_t)y * map->linesize[0];
++        uint8_t *d = dst->data[0] + (ptrdiff_t)y * dst->linesize[0];
++        for (int x = 0; x < dst->width; x++)
++            AV_WL16(d + 2 * x, AV_RL32(s + 4 * x) & 0x3FF);
++    }
++    for (int y = 0; y < (dst->height + 1) / 2; y++) {
++        const uint8_t *s = map->data[1] + (ptrdiff_t)y * map->linesize[1];
++        uint8_t *d = dst->data[1] + (ptrdiff_t)y * dst->linesize[1];
++        for (int x = 0; x < dst->width; x++)
++            AV_WL16(d + 2 * x, AV_RL32(s + 4 * x) & 0x3FF);
++    }
++    return 0;
++}
++
+ static int rkmpp_transfer_data_from(AVHWFramesContext *hwfc,
+                                     AVFrame *dst, const AVFrame *src)
+ {
+@@ -518,7 +544,10 @@ static int rkmpp_transfer_data_from(AVHWFramesContext *hwfc,
+     map->width  = dst->width;
+     map->height = dst->height;
+ 
+-    err = av_frame_copy(dst, map);
++    if (hwfc->sw_format == AV_PIX_FMT_NV15 && dst->format == AV_PIX_FMT_P010)
++        err = rkmpp_unpack_p010(dst, map);
++    else
++        err = av_frame_copy(dst, map);
+     if (err)
+         goto fail;
+ 

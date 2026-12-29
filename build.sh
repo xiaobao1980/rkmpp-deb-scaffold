@@ -66,6 +66,13 @@ MPV_RKMPP_PATCH="${MPV_RKMPP_PATCH:-/src/patches/mpv-rkmpp-hwdec.patch}"
 # imgutils.c 断言失败。mpv 补丁 2/3 段刚把 NV15/NV20 支持加进来，这条是配套的地基。
 FFMPEG_10BIT_PATCH="${FFMPEG_10BIT_PATCH:-/src/patches/ffmpeg-rkmpp-10bit-pitch.patch}"
 
+# ffmpeg 拷回 NV15→P010 补丁：hwcontext_rkmpp.c 的 transfer_get_formats 只报
+# sw_format（10bit 即 nv15），而 mpv 0.41 的 fmt-conversion 没有 AV_PIX_FMT_NV15
+# 映射 → rkmpp-copy 对 10bit 拷回协商必失败、静默回落软解（RK3588 上 4K60 软解
+# 548-664% CPU 卡顿，2026-12-29 CM3588 实测）。补丁给 transfer 追加解包等价的
+# P010 目标并实现 32bit-packed→16bit 解包，mpv 端零改动即可真硬解。
+FFMPEG_COPY_PATCH="${FFMPEG_COPY_PATCH:-/src/patches/ffmpeg-rkmpp-copy-p010.patch}"
+
 # wayland：libwayland-client/cursor/egl 用发行版自带的（bookworm 1.21，满足 mpv 的 >=1.21）。
 # 但 wayland-protocols 必须 >= 1.41（mpv 的 meson 写 1.31 是过时的：wayland_common.c 无条件
 # 调 wp_color_manager_v1_get_version()，该 XML 从 1.41 才进协议列表），bookworm 的 1.31 会
@@ -222,6 +229,16 @@ if ! git -C ffmpeg apply --check "$FFMPEG_10BIT_PATCH" 2>/dev/null; then
 fi
 git -C ffmpeg apply "$FFMPEG_10BIT_PATCH"
 echo "[补丁] ffmpeg 10bit NV15/NV20 pitch 已修正"
+# 拷回 P010 补丁：与 pitch 补丁改不同文件（hwcontext_rkmpp.c vs rkmppdec.c），
+# 顺序无依赖；同样 apply --check 门禁，上游自行支持 nv15 拷回时 fail 出声。
+[ -f "$FFMPEG_COPY_PATCH" ] || { echo "FATAL: 找不到拷回 P010 补丁 $FFMPEG_COPY_PATCH"; exit 1; }
+if ! git -C ffmpeg apply --check "$FFMPEG_COPY_PATCH" 2>/dev/null; then
+  echo "FATAL: 拷回 P010 补丁打不到 $FFMPEG_REF 上（上游已修或代码漂移，需人工核对）"
+  git -C ffmpeg apply --check --verbose "$FFMPEG_COPY_PATCH" || true
+  exit 1
+fi
+git -C ffmpeg apply "$FFMPEG_COPY_PATCH"
+echo "[补丁] ffmpeg rkmpp 拷回 NV15→P010 输出已加入"
 FFDATE="$(git -C ffmpeg log -1 --format=%cd --date=format:%Y.%m.%d)"
 FFHASH="$(git -C ffmpeg rev-parse --short HEAD)"
 # 版本号 = <ffmpeg 提交日期>-<REV>。REV 是 debian revision，专用于「同一份上游源码、
@@ -230,10 +247,11 @@ FFHASH="$(git -C ffmpeg rev-parse --short HEAD)"
 # 为什么必须有它：2026-11-03 收掉输入侧浮点时，pin 没变、源码没变，但产物字节变了
 # （mpp 的 git 装饰被归一，见说明书 §11.7）。版本号不动的话就是「同号不同字节」，
 # apt 不会认为需要升级，用户也没法靠版本号判断手里是哪份。
-# 兜底值必须与 Dockerfile ARG / workflow 默认一致（=4）：绕过容器直接跑本脚本时，
+# 兜底值必须与 Dockerfile ARG / workflow 默认一致（=7）：绕过容器直接跑本脚本时，
 # 回落到旧值会产出与历史同号不同字节的包（§11.6 治理过的事故形态）。
-# 3 = 发行版矩阵化；4 = ffmpeg 10bit NV15/NV20 pitch 补丁进栈（内容变必须升 REV）。
-REV="${PKG_REV:-4}"
+# 3 = 发行版矩阵化；4 = ffmpeg 10bit NV15/NV20 pitch 补丁进栈；5 = 去 Conflicts 共存形态；
+# 7 = ffmpeg 拷回 NV15→P010 输出（rkmpp-copy 10bit 真硬解，2026-12-30 CM3588）。
+REV="${PKG_REV:-7}"
 echo "${FFDATE}-${REV}" > /VERSION
 echo "ffmpeg 上游提交: $FFHASH ($FFDATE) → 包版本 $(cat /VERSION)"
 
