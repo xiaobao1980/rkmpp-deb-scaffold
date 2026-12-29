@@ -1,6 +1,6 @@
 # .github/workflows/build-openeuler-hwaccel.yml
 # 与 build.yml（Debian 12 基座的 deb 流水线）互不影响，这条是"免打包直发型"：
-#   hwaccel-local/build-rk-hwaccel-local.sh   单一构建脚本，产出 tar.gz + install.sh
+#   hwaccel-local/build-openeuler-hwaccel.sh   单一构建脚本，产出 tar.gz + install.sh
 #   基座 openEuler 24.03 LTS SP4（glibc 2.38）；产物只依赖 rk35xx vendor 内核的
 #   /dev/mpp_service，openEuler/deepin/Debian/Ubuntu 通用
 # 触发：Actions 页手动 Run workflow，或打 v* tag（自动出 Release）
@@ -35,7 +35,7 @@ jobs:
           SKIP_MPP_CHECK: '1'
           # MIRROR 默认为空=直连 github/code.videolan.org；内网自建镜像时改成
           # MIRROR: 'http://192.0.2.10:8000'   # 内网自建镜像时填你自己的地址（RFC5737 示例地址，勿写真实内网 IP）
-        run: bash hwaccel-local/build-rk-hwaccel-local.sh
+        run: bash hwaccel-local/build-openeuler-hwaccel.sh
 
       - name: 产物清单（tar 内含开机自适应四件套：rk-hwaccel-env / rk-hwaccel-tune /
                rk-hwaccel-tune.service / 热插拔 udev 规则 / mpv-auto）

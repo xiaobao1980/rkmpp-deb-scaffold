@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #===============================================================================
-# build-rk-hwaccel-local.sh  v2.3
+# build-openeuler-hwaccel.sh  v2.3
 # 在 openEuler 24.03 (RK3576, vendor 内核 6.1.x) 一键编译：
 #   libdrm + rockchip-mpp + rockchip-rga + dav1d + libdisplay-info + libplacebo
 #   + ffmpeg-rockchip + mpv （+ mesa 作为 GL 兜底层）
@@ -267,7 +267,7 @@ PLACEBO_VULKAN="${PLACEBO_VULKAN:-0}"
 
 # 本地镜像源：构建机无法直连 github 时（内网透明代理拦截），由另一台机器预拉源码
 # 起 http 服务提供。默认空=直连 github（CI 友好）；内网构建时显式传
-#   MIRROR=http://192.0.2.10:8000 ./build-rk-hwaccel-local.sh   # 示例用文档专用地址，换成实际镜像机
+#   MIRROR=http://192.0.2.10:8000 ./build-openeuler-hwaccel.sh   # 示例用文档专用地址，换成实际镜像机
 # 注意用 ${MIRROR-}（不带冒号）：显式置空表示直连，未设置才取默认值
 MIRROR="${MIRROR-}"
 
@@ -367,7 +367,7 @@ if [ "${SKIP_MPP_CHECK:-0}" != "1" ]; then
   ls /dev/mpp_service >/dev/null 2>&1 || die "无 /dev/mpp_service，本机不是 vendor 内核；纯编译（CI）请 SKIP_MPP_CHECK=1"
 fi
 command -v dnf >/dev/null || die "本脚本按 openEuler/dnf 编写"
-[ "$(id -u)" = 0 ] || die "需要 root：写 /usr/local、/opt 与装系统依赖（sudo ./build-rk-hwaccel-local.sh）"
+[ "$(id -u)" = 0 ] || die "需要 root：写 /usr/local、/opt 与装系统依赖（sudo ./build-openeuler-hwaccel.sh）"
 # 注意：本脚本 set -o pipefail，取首行一律用 awk 'NR==1'，不用 head（大输出会触发 SIGPIPE）
 glibc_ver=$(ldd --version | awk 'NR==1{print $NF}' | grep -oE '[0-9]+\.[0-9]+' | awk 'NR==1')
 log "构建机 glibc = ${glibc_ver:-未知}（须为各目标中最低，openEuler 24.03 = 2.38）"
