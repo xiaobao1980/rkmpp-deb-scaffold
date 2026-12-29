@@ -1,26 +1,40 @@
 # syntax=docker/dockerfile:1
-# rkmpp 双 deb 构建环境：Debian 12 (bookworm) arm64 基底
-# 用法（GHA 或板端本地均可）：
-#   docker buildx build --output type=local,dest=./out .
-# 产物：./out/rkmpp-stack_<版本>_arm64.deb 和 ./out/mpv-rkmpp_<版本>_arm64.deb
+# rkmpp 双 deb 构建环境：多发行版矩阵 arm64 基底（默认 Debian 12 bookworm）
+# 用法（GHA 矩阵或板端本地均可）：
+#   docker buildx build --output type=local,dest=./out \
+#     --build-arg BASE_IMAGE=<镜像@digest> --build-arg DISTRO_TAG=<发行版标记> .
+# 产物：./out/rkmpp-stack_<版本>_<发行版>_arm64.deb 和 ./out/mpv-rkmpp_<版本>_<发行版>_arm64.deb
 #
-# 基座选择：glibc 2.36 → 覆盖 Debian 12/13、Ubuntu 24.04/26.04、deepin 25。
-# 不再用 Ubuntu 22.04（jammy）：多它一个只为 glibc 2.35，却要把 wayland 1.20 自编到 1.22。
+# 基座策略（2026-12-29 起，原生编译矩阵路线）：
+#   矩阵里每个 deb 发行版用自己的镜像原生编译，Depends 按构建机 SONAME 反查生成，
+#   装哪版发行版就用哪版产物（包内 build-info 记录 DISTRO 供装机端校验）。
+#   bookworm 产物 glibc 2.36 仍是向后兼容下限（可装更新的发行版），jammy（2.35）不支持。
+#   openEuler 不走 deb：由 hwaccel-local 流水线出 tar.gz（见 build-rk-hwaccel.yml）。
 #
 # wayland 的实际情况（依据实编，见说明书 §10/§11）：
-#   - libwayland-client/cursor/egl：bookworm 自带 1.21，满足 mpv 的 >=1.21，直接链系统库；
+#   - libwayland-client/cursor/egl：链基座自带的（bookworm 1.21 满足 mpv 的 >=1.21）；
 #   - wayland-protocols：mpv 的 meson 写 >=1.31 是过时的，实际要 >=1.41
 #     （wayland_common.c 无条件调 wp_color_manager_v1_get_version()，该 XML 从 1.41 才进列表）。
 #     bookworm 的 1.31 会报 implicit declaration 直接编挂，所以 build.sh [6/8] 自编 1.44，
-#     只用于构建期产头文件，不进 deb、不改 Depends。
+#     只用于构建期产头文件，不进 deb、不改 Depends。矩阵其他基座即便自带够新也照编，
+#     保证五条产物用同一份协议 XML，行为一致。
 #
-# 基础镜像按 digest 钉死（不打浮动 tag）：
-#   arm64v8/debian:12 是 OCI image index，digest 一变说明 upstream 重推了镜像，
-#   而 gcc/dpkg/xz 任一版本变化都会让产物字节跟着变。钉住后「同 commit 出同字节」
-#   才真正成立。index 内 linux/arm64 子清单 = sha256:a6db089d0e65…（2026-11-03 取）。
-#   升级方式：docker buildx imagetools inspect arm64v8/debian:12 取新 digest 后改本行。
-FROM arm64v8/debian:12@sha256:488b6b1d593bd744a457fc5ce30cea150bedb13b6072bed5046d963eb1aaba0e AS build
+# 基础镜像一律按 digest 钉死（不打浮动 tag）：
+#   digest 一变说明 upstream 重推了镜像，而 gcc/dpkg/xz 任一版本变化都会让产物字节
+#   跟着变。钉住后「同 commit 出同字节」才真正成立。bookworm 是 OCI image index，
+#   index 内 linux/arm64 子清单 = sha256:a6db089d0e65…（2026-11-03 取）。
+#   升级方式：docker buildx imagetools inspect <镜像> 取新 digest 后改对应行。
+#   矩阵五路基座 digest（2026-12-29 经 Docker Hub tag API 实测）：
+#     bookworm  arm64v8/debian:12   sha256:488b6b1d…
+#     trixie    arm64v8/debian:13   sha256:4ce78e12f0e1e0da867396f8ea830d682ad902c61b51beb849de46ed4516a20c
+#     noble     ubuntu:24.04        sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+#     resolute  ubuntu:resolute     sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+#     deepin25  linuxdeepin/deepin:crimson-arm64 sha256:85cb7e3ee7d4c4eaf3bc71b28de61c08331c98c3c34128518c1506a6195c32df
+ARG BASE_IMAGE=arm64v8/debian:12@sha256:488b6b1d593bd744a457fc5ce30cea150bedb13b6072bed5046d963eb1aaba0e
+FROM ${BASE_IMAGE} AS build
 ARG DEBIAN_FRONTEND=noninteractive
+# 发行版标记：进产物文件名与包内 build-info。默认 bookworm；矩阵 leg 由 workflow 传入。
+ARG DISTRO_TAG=bookworm
 
 # 上游版本 pin（可在 docker buildx build --build-arg 覆盖，详见说明书第 6 章）
 #
@@ -41,8 +55,9 @@ ARG LDI_TAG=0.1.1
 # wayland-protocols：必须 >=1.41（见上方注释），1.44 是当前稳定 tag
 ARG WLP_TAG=1.44
 # debian revision：只在「源码 pin 未变、但打包逻辑变了」时递增（详见 build.sh 里的说明）。
-# 1 = 2026-11-03 之前；2 = 收掉输入侧浮点、mpp git 装饰归一之后（见说明书 §11.7/§11.8）。
-ARG PKG_REV=2
+# 1 = 2026-11-03 之前；2 = 收掉输入侧浮点、mpp git 装饰归一之后（见说明书 §11.7/§11.8）；
+# 3 = 发行版矩阵化：原生基座编译、Depends 由构建机 SONAME 反查、包内 build-info、文件名带发行版。
+ARG PKG_REV=3
 
 # 源地址也做成 build-arg：国内构建或镜像失效时不用改 Dockerfile / build.sh，
 # 直接 --build-arg RGA_URL=... 换源即可（rga 的 GitHub 仓库已 404，只能走 gitee）。
@@ -56,6 +71,8 @@ ARG LIBPLACEBO_URL=https://github.com/haasn/libplacebo.git
 
 # 说明：bookworm 自带 meson 1.0.1，而 mpv 0.41 要求 >= 1.3.0，故用 pip 装新版；
 # Debian 12 起 python 标了 EXTERNALLY-MANAGED，pip 装系统前缀必须带 --break-system-packages。
+# 矩阵其他基座（trixie 1.7 / noble 1.3.2 / resolute 1.10 / crimson 1.7）系统 meson 虽已达标，
+# 也统一走 pip——五条产物用同一版 meson，产物差异才只来自发行版本身。
 # libxkbcommon-dev 不能省：mpv 的 meson 把 xkbcommon 的 required 绑在 wayland 选项上
 # （dependency('xkbcommon', required: get_option('wayland'))），-Dwayland=enabled 时缺它就硬失败。
 # libwayland-dev 会顺带装 libwayland-bin（wayland-scanner），mpv 用它生成协议代码。
@@ -82,6 +99,7 @@ WORKDIR /src
 ENV MPP_REF=${MPP_REF} RGA_REF=${RGA_REF} FFMPEG_REF=${FFMPEG_REF} \
     MPV_TAG=${MPV_TAG} LIBPLACEBO_TAG=${LIBPLACEBO_TAG} \
     LDI_TAG=${LDI_TAG} WLP_TAG=${WLP_TAG} PKG_REV=${PKG_REV} \
+    DISTRO_TAG=${DISTRO_TAG} \
     MPP_URL=${MPP_URL} RGA_URL=${RGA_URL} FFMPEG_URL=${FFMPEG_URL} \
     LDI_URL=${LDI_URL} WLP_URL=${WLP_URL} \
     MPV_URL=${MPV_URL} LIBPLACEBO_URL=${LIBPLACEBO_URL}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# rkmpp 栈构建脚本（在 Debian 12 bookworm arm64 容器内执行）
+# rkmpp 栈构建脚本（在各发行版 arm64 容器内执行，BASE_IMAGE 见 Dockerfile）
 # 产出：/stack（rkmpp-stack 包 staging）、/mpvstage（mpv-rkmpp 包 staging）、/VERSION
+#       /DISTRO（发行版标记）、/PINS（上游 pin 汇总，供打包写 build-info）
 #
 # 配方基线对齐实机验证（neardi-lz200 / Armbian noble / RK35xx 6.1 vendor 内核）：
 #   mpp ca9b2db9 + rkrga 1d330cc2 + ffmpeg-rockchip e6fd228e（9.0 分支）
@@ -18,6 +19,9 @@ has() { grep -e "$1" >/dev/null; }
 PREFIX=/usr/local
 STACK=/stack
 MPVST=/mpvstage
+# 发行版矩阵标记：Dockerfile 按 BASE_IMAGE 传入（bookworm/trixie/noble/resolute/deepin25），
+# package-debs.sh 用它做产物文件名后缀并写进包内 build-info，装机端据此拒绝装错发行版。
+DISTRO_TAG="${DISTRO_TAG:-bookworm}"
 JOBS="$(nproc)"
 
 # ffmpeg 独立 libdir：不落进 /usr/local/lib 的 ldconfig 路径，避免与发行版 ffmpeg
@@ -128,6 +132,7 @@ pin_record() {
 
 mkdir -p "$STACK" "$MPVST"
 cd /src
+echo "[distro] 构建发行版标记: $DISTRO_TAG"
 
 # /usr/local 的库（mpp/rga/libplacebo）以及 ffmpeg 的独立 libdir 都要能被 pkg-config 找到。
 # 显式置顶，避免最小化镜像的 pkg-config 默认搜索路径不含 /usr/local/lib/pkgconfig 时，
@@ -153,9 +158,14 @@ git -C rkmpp checkout -q --detach HEAD
 git -C rkmpp for-each-ref --format='%(refname)' refs/heads refs/tags refs/remotes > /tmp/mpp-refs.txt
 while read -r _r; do [ -n "$_r" ] && git -C rkmpp update-ref -d "$_r"; done < /tmp/mpp-refs.txt
 echo "[mpp] 编入库内的 VCS 串: $(git -C rkmpp log -1 --pretty='%h author: %<|(30)%an %cd %s %d')"
+# mpp 声明的是 cmake_minimum_required(VERSION 2.8.8)（CMakeLists.txt 第一行），
+# CMake ≥4.0 已彻底拒绝 <3.5 的工程——Ubuntu 26.04 resolute 自带 cmake 4.2.3，
+# 不加这个兜底 resolute 这路会在 configure 第一行就挂。3.x 时代它只是个无人读的
+# 缓存变量，对旧基座零影响。
 cmake -S rkmpp -B rkmpp/build \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" \
   -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DBUILD_SHARED_LIBS=ON \
   -DBUILD_TEST=OFF
 cmake --build rkmpp/build -j"$JOBS"
@@ -204,9 +214,10 @@ FFHASH="$(git -C ffmpeg rev-parse --short HEAD)"
 # 为什么必须有它：2026-11-03 收掉输入侧浮点时，pin 没变、源码没变，但产物字节变了
 # （mpp 的 git 装饰被归一，见说明书 §11.7）。版本号不动的话就是「同号不同字节」，
 # apt 不会认为需要升级，用户也没法靠版本号判断手里是哪份。
-# 兜底值必须与 Dockerfile ARG / workflow 默认一致（=2）：绕过容器直接跑本脚本时，
-# 回落到 1 会产出与 2026-11-03 之前历史产物同号不同字节的包（§11.6 治理过的事故形态）。
-REV="${PKG_REV:-2}"
+# 兜底值必须与 Dockerfile ARG / workflow 默认一致（=3）：绕过容器直接跑本脚本时，
+# 回落到旧值会产出与历史同号不同字节的包（§11.6 治理过的事故形态）。
+# 3 = 发行版矩阵化（原生基座 + Depends 自动反查 + build-info + 文件名带发行版）。
+REV="${PKG_REV:-3}"
 echo "${FFDATE}-${REV}" > /VERSION
 echo "ffmpeg 上游提交: $FFHASH ($FFDATE) → 包版本 $(cat /VERSION)"
 
@@ -328,6 +339,9 @@ echo "[上游 pin 汇总]（本包源码基线，日志可直接回溯）"
 for _p in "${PINS[@]}"; do
   printf '  %-28s %s\n' "${_p%% *}" "${_p##* }"
 done
+# 落盘给 package-debs.sh：/PINS 写进包内 build-info，/DISTRO 进产物文件名与 build-info
+printf '%s\n' "${PINS[@]}" > /PINS
+echo "$DISTRO_TAG" > /DISTRO
 echo "------------------------------------------------------------"
 
 # rkmpp hwdec 补丁：给 mpv 注册 AV_HWDEVICE_TYPE_RKMPP（--hwdec=rkmpp）+ nv15/nv20 支持。
@@ -398,4 +412,4 @@ echo "============================================================"
 rm -rf /src/rkmpp/build /src/rkrga/build /src/ffmpeg /src/libplacebo/build \
        /src/libdisplay-info/build /src/wayland-protocols/build /src/mpv/build
 du -sh "$STACK" "$MPVST"
-echo "构建完成，版本 $(cat /VERSION)"
+echo "构建完成：版本 $(cat /VERSION)，发行版 $(cat /DISTRO)"

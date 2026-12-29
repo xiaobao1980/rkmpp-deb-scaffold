@@ -16,6 +16,24 @@ if [ ! -x "$FF" ]; then
   exit 4
 fi
 
+# 0.5 发行版核对（多发行版矩阵产物各基座原生编译，互不通用）。
+#     不匹配只 WARN 不 FAIL：bookworm 基座产物对更新发行版通常仍前向兼容，
+#     但既然矩阵已经按发行版出了专用包，就该拿对的那份。
+if [ -r /usr/local/share/rkmpp-stack/build-info ]; then
+  . /etc/os-release 2>/dev/null || true
+  BI_DISTRO="$(sed -n 's/^DISTRO=//p' /usr/local/share/rkmpp-stack/build-info | sed -n 1p)"
+  case "${ID:-unknown}" in
+    deepin)  HERE_DISTRO="deepin${VERSION_ID:-25}" ;;
+    unknown) HERE_DISTRO="" ;;
+    *)       HERE_DISTRO="${VERSION_CODENAME:-unknown}" ;;
+  esac
+  if [ -n "$BI_DISTRO" ] && [ -n "$HERE_DISTRO" ] && [ "$BI_DISTRO" != "$HERE_DISTRO" ]; then
+    echo "[WARN] 包为 $BI_DISTRO 原生构建，当前系统 $HERE_DISTRO —— 请到 Releases 换 $HERE_DISTRO 对应产物"
+  elif [ -n "$BI_DISTRO" ]; then
+    ok "发行版核对（build-info DISTRO=$BI_DISTRO）"
+  fi
+fi
+
 # 1. 内核
 K="$(uname -r)"
 echo "内核: $K"

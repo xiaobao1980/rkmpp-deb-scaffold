@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 双 deb 组装：rkmpp-stack（运行栈）+ mpv-rkmpp（播放器）
-# 输入：/stack /mpvstage /VERSION /src/packaging /src/scripts/rkmpp-verify
-# 输出：/out/*.deb
+# 输入：/stack /mpvstage /VERSION /DISTRO /PINS /src/packaging /src/scripts/rkmpp-verify
+# 输出：/out/<包>_<版本>_<发行版>_arm64.deb
 set -euo pipefail
 
 VER="$(cat /VERSION)"
@@ -11,6 +11,21 @@ PKG=/src/packaging
 STACK="${STACK:-/stack}"
 MPVST="${MPVST:-/mpvstage}"
 mkdir -p "$OUT"
+
+# 发行版标记：build.sh 写 /DISTRO（源头是 Dockerfile ARG DISTRO_TAG）。单独跑本脚本时
+# 从 /etc/os-release 自认（deepin 的 codename 是 crimson，对齐产物命名映射成 deepin25）。
+if [ -f /DISTRO ]; then
+  DISTRO="$(cat /DISTRO)"
+elif [ -r /etc/os-release ]; then
+  . /etc/os-release
+  case "${ID:-unknown}" in
+    deepin)  DISTRO="deepin${VERSION_ID:-25}" ;;
+    unknown) DISTRO="unknown" ;;
+    *)       DISTRO="${VERSION_CODENAME:-unknown}" ;;
+  esac
+else
+  DISTRO="unknown"
+fi
 
 [ -d "$STACK/usr/local" ] || { echo "FATAL: $STACK 为空，构建阶段未产出 staging"; exit 1; }
 [ -d "$MPVST/usr/local" ] || { echo "FATAL: $MPVST 为空，构建阶段未产出 staging"; exit 1; }
@@ -44,14 +59,52 @@ case "$DPKG_DEB_HELP" in
   *--threads-max*) DPKG_BUILD_OPTS+=(--threads-max=1) ;;
 esac
 
+# Depends 由包内 ELF 实际链接的系统库反查：逐个 ldd → 取 /usr/local 之外的解析路径 →
+# dpkg -S 找所属包 → 去重排序。矩阵化后每个发行版用自己的基座编译（noble/trixie 起
+# libasound2/libgnutls30 已随 time_t64 迁移改名 libasound2t64/libgnutls30t64，靠 Provides
+# 兜旧写法终究是跨发行版脆弱点），反查让 Depends 天然贴合本发行版的真实 SONAME 表。
+# /usr/local 路径 = 本栈自带（mpp/rga/libplacebo/ffmpeg/libdisplay-info），一律排除；
+# 任何 "not found" 或查不到属主的系统库都显式失败，不允许静默漏依赖。
+derive_deps() {
+  local stage="$1" f path pkg unresolved="" bad=0 deps=""
+  while IFS= read -r f; do
+    while IFS= read -r path; do
+      case "$path" in
+        /usr/local/*|/lib/ld-linux*) continue ;;
+      esac
+      pkg="$(dpkg-query -S "$path" 2>/dev/null | cut -d: -f1 | LC_ALL=C sort | sed -n 1p)"
+      if [ -n "$pkg" ]; then
+        deps+="$pkg"$'\n'
+      else
+        unresolved+="  $f -> $path（无所属包）"$'\n'; bad=1
+      fi
+    done < <(ldd "$f" 2>/dev/null | awk '$2=="=>" && $3 ~ /^\// {print $3}')
+    local nf
+    nf="$(ldd "$f" 2>/dev/null | awk '/not found/{printf "%s ", $1}')"
+    if [ -n "$nf" ]; then
+      unresolved+="  $f -> not found: $nf"$'\n'; bad=1
+    fi
+  done < <(find "$stage" -type f -exec file {} + 2>/dev/null | awk -F: '/ELF/{print $1}')
+  if [ "$bad" = 1 ]; then
+    echo "FATAL: 动态依赖解析异常（漏依赖或容器状态不完整）："
+    printf '%s' "$unresolved"
+    exit 1
+  fi
+  printf '%s' "$deps" | sed '/^$/d' | LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g'
+}
+
 assemble() {
   local name="$1" stage="$2"
   local root="/tmp/debroot-$name"
+  local sysdeps deb
+  sysdeps="$(derive_deps "$stage")"
+  echo "[依赖反查] $name: $sysdeps"
   rm -rf "$root"
   mkdir -p "$root/DEBIAN"
   cp -a "$stage/." "$root/"
 
-  sed "s/@VERSION@/$VER/g" "$PKG/$name/DEBIAN/control" > "$root/DEBIAN/control"
+  sed -e "s/@VERSION@/$VER/g" -e "s|@SYSTEM_DEPS@|$sysdeps|" \
+    "$PKG/$name/DEBIAN/control" > "$root/DEBIAN/control"
   cp "$PKG/$name/DEBIAN/postinst" "$root/DEBIAN/postinst"
   chmod 755 "$root/DEBIAN/postinst"
   # postrm：卸载后刷 ldconfig，清掉 /usr/local 库的缓存残留
@@ -65,6 +118,22 @@ assemble() {
     chmod 644 "$root/DEBIAN/conffiles"
   fi
 
+  # 包内构建指纹：记录原生编译的发行版 / glibc / 上游 pin。多发行版矩阵产物互不通用，
+  # 装机端（rkmpp-verify / 说明书 §3）用 DISTRO= 拒绝拿错的产物；两包各自带一份，
+  # 放 /usr/local/share/<pkg>/ 不与系统路径相撞。
+  mkdir -p "$root/usr/local/share/$name"
+  {
+    echo "PKG=$name"
+    echo "VERSION=$VER"
+    echo "ARCH=arm64"
+    echo "DISTRO=$DISTRO"
+    echo "GLIBC=$(ldd --version 2>/dev/null | sed -n 1p | awk '{print $NF}')"
+    echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
+    # /PINS 每行 "名称 sha" → "UPSTREAM_名称_commit=sha"，结构化并入
+    [ -f /PINS ] && sed 's/^/UPSTREAM_/; s/ /_commit=/' /PINS
+  } > "$root/usr/local/share/$name/build-info"
+  chmod 644 "$root/usr/local/share/$name/build-info"
+
   # dpkg-deb --build 不会自己算 Installed-Size（那是 dpkg-gencontrol 的活），
   # 缺这个字段 apt 会把安装体积显示成 0，这里按 staging 实际占用（KB）补上。
   local ksize
@@ -73,8 +142,9 @@ assemble() {
     "$root/DEBIAN/control" > "$root/DEBIAN/control.tmp"
   mv "$root/DEBIAN/control.tmp" "$root/DEBIAN/control"
 
-  dpkg-deb "${DPKG_BUILD_OPTS[@]}" --build "$root" "$OUT/${name}_${VER}_arm64.deb"
-  echo "[打包] $OUT/${name}_${VER}_arm64.deb"
+  deb="$OUT/${name}_${VER}_${DISTRO}_arm64.deb"
+  dpkg-deb "${DPKG_BUILD_OPTS[@]}" --build "$root" "$deb"
+  echo "[打包] $deb"
 }
 
 # rkmpp-stack：附带板端验机脚本
@@ -91,10 +161,14 @@ assemble rkmpp-stack "$STACK"
 assemble mpv-rkmpp  "$MPVST"
 
 echo "$VER" > "$OUT/VERSION"
+echo "$DISTRO" > "$OUT/DISTRO"
 echo "============================================================"
 ls -lh "$OUT"
-echo "产物 SHA256（同 pin 重编应逐字节一致，不一致说明可复现性被破坏）："
+echo "产物 SHA256（同 pin + 同基座镜像 digest 重编应逐字节一致，不一致说明可复现性被破坏）："
 sha256sum "$OUT"/*.deb
 echo "版本一致性检查（两包必须同号）："
-dpkg-deb -f "$OUT/rkmpp-stack_${VER}_arm64.deb" Package Version
-dpkg-deb -f "$OUT/mpv-rkmpp_${VER}_arm64.deb"  Package Version Depends
+dpkg-deb -f "$OUT/rkmpp-stack_${VER}_${DISTRO}_arm64.deb" Package Version
+dpkg-deb -f "$OUT/mpv-rkmpp_${VER}_${DISTRO}_arm64.deb"  Package Version Depends
+echo "build-info 抽查（DISTRO 必须等于本基座标记 $DISTRO）："
+dpkg-deb --fsys-tarfile "$OUT/rkmpp-stack_${VER}_${DISTRO}_arm64.deb" \
+  | tar -xO ./usr/local/share/rkmpp-stack/build-info

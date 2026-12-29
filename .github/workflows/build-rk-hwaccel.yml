@@ -1,7 +1,8 @@
 # .github/workflows/build-rk-hwaccel.yml
 # 与 build.yml（Debian 12 基座的 deb 流水线）互不影响，这条是"免打包直发型"：
 #   hwaccel-local/build-rk-hwaccel-local.sh   单一构建脚本，产出 tar.gz + install.sh
-#   产物只依赖 rk35xx vendor 内核的 /dev/mpp_service，openEuler/deepin/Debian/Ubuntu 通用
+#   基座 openEuler 24.03 LTS SP4（glibc 2.38）；产物只依赖 rk35xx vendor 内核的
+#   /dev/mpp_service，openEuler/deepin/Debian/Ubuntu 通用
 # 触发：Actions 页手动 Run workflow，或打 v* tag（自动出 Release）
 name: build-rk-hwaccel-local
 
@@ -16,9 +17,10 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
     container:
-      # 关键：作业容器用 openEuler 24.03，保证 glibc 2.38 基线，产物才能回 openEuler 跑
+      # 关键：作业容器用 openEuler 24.03 LTS SP4，保证 glibc 2.38 基线，产物才能回 openEuler 跑
       # 直接裸跑 ubuntu-24.04-arm 会得到 glibc 2.39 产物，openEuler 目标机无法加载
-      image: openeuler/openeuler:24.03
+      # digest 钉死（2026-12-29 Docker Hub tag API 实测）：镜像重推 = 基线漂移，须重验
+      image: openeuler/openeuler:24.03-lts-sp4@sha256:913aa262771e1ce94b759d4e0e13e7b8e99972baa02ea02ec2c19f29f8117606
     env:
       # 留 1 核给 ssh/Actions 通信，避免构建把机器打满导致 job 失联
       JOBS: 3
