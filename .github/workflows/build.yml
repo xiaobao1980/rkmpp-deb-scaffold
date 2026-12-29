@@ -115,30 +115,40 @@ permissions:
   contents: write               # softprops/action-gh-release 需要
 
 jobs:
+  plan:
+    # GHA 的 job 级 if 拿不到 matrix 上下文，「按 distro 选跑」只能先算矩阵再交给下游
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        env:
+          DISTRO: ${{ inputs.distro || 'all' }}
+        run: |
+          ALL='[
+            {"distro":"bookworm","base_image":"arm64v8/debian:12@sha256:488b6b1d593bd744a457fc5ce30cea150bedb13b6072bed5046d963eb1aaba0e"},
+            {"distro":"trixie","base_image":"arm64v8/debian:13@sha256:4ce78e12f0e1e0da867396f8ea830d682ad902c61b51beb849de46ed4516a20c"},
+            {"distro":"noble","base_image":"ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"},
+            {"distro":"resolute","base_image":"ubuntu:resolute@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"},
+            {"distro":"deepin25","base_image":"linuxdeepin/deepin:crimson-arm64@sha256:85cb7e3ee7d4c4eaf3bc71b28de61c08331c98c3c34128518c1506a6195c32df"}
+          ]'
+          if [ "$DISTRO" = "all" ]; then
+            echo "matrix=$ALL" >> "$GITHUB_OUTPUT"
+          else
+            echo "matrix=$(echo "$ALL" | python3 -c "import json,sys; m=json.load(sys.stdin); print(json.dumps([x for x in m if x['distro']=='$DISTRO']))")" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: plan
     strategy:
       fail-fast: false          # 某一路发行版挂掉不拖垮其余四路（排查窗口彼此独立）
       matrix:
-        include:
-          # 基座 digest 与 Dockerfile 注释同源（2026-12-29 经 Docker Hub tag API 实测）。
-          # digest 变更 = 上游重推镜像，产物字节会跟着变，须走「换 pin 重验」流程。
-          - distro: bookworm
-            base_image: arm64v8/debian:12@sha256:488b6b1d593bd744a457fc5ce30cea150bedb13b6072bed5046d963eb1aaba0e
-          - distro: trixie
-            base_image: arm64v8/debian:13@sha256:4ce78e12f0e1e0da867396f8ea830d682ad902c61b51beb849de46ed4516a20c
-          - distro: noble
-            base_image: ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
-          - distro: resolute
-            base_image: ubuntu:resolute@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
-          - distro: deepin25
-            base_image: linuxdeepin/deepin:crimson-arm64@sha256:85cb7e3ee7d4c4eaf3bc71b28de61c08331c98c3c34128518c1506a6195c32df
-    name: build-${{ matrix.distro }}
+        distro: ${{ fromJson(needs.plan.outputs.matrix) }}
+    name: build-${{ matrix.distro.distro }}
     runs-on: ubuntu-22.04-arm   # arm64 原生 runner（公开库免费 4 vCPU/16GB）
-    # 定时/tag 触发跑全矩阵；手动触发可按 distro 单选
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.distro == 'all' || inputs.distro == matrix.distro }}
     env:
-      DISTRO_TAG: ${{ matrix.distro }}
-      BASE_IMAGE: ${{ matrix.base_image }}
+      DISTRO_TAG: ${{ matrix.distro.distro }}
+      BASE_IMAGE: ${{ matrix.distro.base_image }}
       # 手动触发时用 inputs；tag/schedule 触发时 inputs 为空，回落到同一套默认值
       MPP_REF: ${{ inputs.mpp_ref || 'ca9b2db9bd37f7b77f181bb3601ec71a4a41d330' }}
       RGA_REF: ${{ inputs.rga_ref || '1d330cc28551943bed3380261a5a9c6fbd58ff53' }}
@@ -210,13 +220,13 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rkmpp-debs-${{ matrix.distro }}
+          name: rkmpp-debs-${{ matrix.distro.distro }}
           path: out/*.deb
           retention-days: ${{ inputs.artifact_retention || 90 }}
 
   release:
     # 汇总五路产物一起发 Release；tag 触发或手动指定 release_tag 才跑
-    needs: build
+    needs: [plan, build]
     if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     runs-on: ubuntu-latest
     steps:
