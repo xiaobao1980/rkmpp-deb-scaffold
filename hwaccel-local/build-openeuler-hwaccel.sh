@@ -949,7 +949,7 @@ fi
 #------------------------- Step 11 打包 ---------------------------------------
 log "Step 11/11 生成跨发行版分发 tar"
 TS="$(date +%Y%m%d-%H%M)"
-TARBALL="rk-hwaccel-local-$TS_openeuler2403sp4_arm64.tar.gz"   # 后缀对齐 deb 矩阵命名法：构建基座 openEuler 24.03 SP4 / arm64。install.sh 的 rk-hwaccel-local-*.tar.gz 通配不受影响
+TARBALL="rk-hwaccel-local-${TS}_openeuler2403sp4_arm64.tar.gz"   # 后缀对齐 deb 矩阵命名法：构建基座 openEuler 24.03 SP4 / arm64。install.sh 的 rk-hwaccel-local-*.tar.gz 通配不受影响
 
 #============== 目标机脚本：环境探针（install.sh 与 mpv-auto 共用的事实源）=====
 rk_hwaccel_env() { cat <<'ENV_EOF'
