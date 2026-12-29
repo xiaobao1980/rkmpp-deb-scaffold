@@ -7,7 +7,7 @@
 # 全部装到 /usr/local（自闭环，与系统 ffmpeg 并行），打成可跨发行版分发的 tar：
 #   目标：openEuler 24.03 / deepin 25 / Debian trixie / Ubuntu noble / Ubuntu resolute
 #         （Rockchip rk35xx vendor 内核；mainline 请走 V4L2 Request 线）
-# 产物：$OUT/rk-hwaccel-local-<时间戳>.tar.gz  + 同名 .sha256 + install.sh + VERIFY.txt
+# 产物：$OUT/rk-hwaccel-local-<时间戳>_openeuler2403sp4_arm64.tar.gz + 同名 .sha256 + install.sh + VERIFY.txt
 #       tar 内：usr/local/...（自闭环）+ install.sh + VERIFY.txt
 #       开机自适应（tar 内，见第 5 条变更）：
 #         /usr/local/bin/rk-hwaccel-env            环境探针（单一事实源）
@@ -922,7 +922,7 @@ fi
 #------------------------- Step 11 打包 ---------------------------------------
 log "Step 11/11 生成跨发行版分发 tar"
 TS="$(date +%Y%m%d-%H%M)"
-TARBALL="rk-hwaccel-local-$TS.tar.gz"
+TARBALL="rk-hwaccel-local-$TS_openeuler2403sp4_arm64.tar.gz"   # 后缀对齐 deb 矩阵命名法：构建基座 openEuler 24.03 SP4 / arm64。install.sh 的 rk-hwaccel-local-*.tar.gz 通配不受影响
 
 #============== 目标机脚本：环境探针（install.sh 与 mpv-auto 共用的事实源）=====
 rk_hwaccel_env() { cat <<'ENV_EOF'

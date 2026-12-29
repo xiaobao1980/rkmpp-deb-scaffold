@@ -1,10 +1,10 @@
-# .github/workflows/build-rk-hwaccel.yml
+# .github/workflows/build-openeuler-hwaccel.yml
 # 与 build.yml（Debian 12 基座的 deb 流水线）互不影响，这条是"免打包直发型"：
 #   hwaccel-local/build-rk-hwaccel-local.sh   单一构建脚本，产出 tar.gz + install.sh
 #   基座 openEuler 24.03 LTS SP4（glibc 2.38）；产物只依赖 rk35xx vendor 内核的
 #   /dev/mpp_service，openEuler/deepin/Debian/Ubuntu 通用
 # 触发：Actions 页手动 Run workflow，或打 v* tag（自动出 Release）
-name: build-rk-hwaccel-local
+name: build-openeuler-hwaccel
 
 on:
   workflow_dispatch:
