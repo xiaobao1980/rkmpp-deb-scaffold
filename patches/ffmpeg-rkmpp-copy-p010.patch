@@ -1,17 +1,8 @@
 diff --git a/libavutil/hwcontext_rkmpp.c b/libavutil/hwcontext_rkmpp.c
-index d62f67e..1d1c752 100644
+index d62f67e..2c184d6 100644
 --- a/libavutil/hwcontext_rkmpp.c
 +++ b/libavutil/hwcontext_rkmpp.c
-@@ -18,6 +18,8 @@
- 
- #include "config.h"
- 
-+#include "intreadwrite.h"
-+
- #define _GNU_SOURCE
- #include <fcntl.h>
- #include <sys/mman.h>
-@@ -486,17 +488,45 @@ static int rkmpp_transfer_get_formats(AVHWFramesContext *ctx,
+@@ -486,12 +486,22 @@ static int rkmpp_transfer_get_formats(AVHWFramesContext *ctx,
  {
      enum AVPixelFormat *pix_fmts;
  
@@ -24,8 +15,9 @@ index d62f67e..1d1c752 100644
      pix_fmts[1] = AV_PIX_FMT_NONE;
 +    /* rk3588-copy-p010: NV15 带 BITSTREAM 标志，mpv 0.41 的拷回格式协商
 +     * 取列表第一个能解析的格式，nv15 走 generic pixdesc 推算后布局错误、
-+     * 拷回静默失败回落软解。sw 为 NV15 时把解包等价的 P010 顶到首位，
-+     * NV15 保留在后，供 ffmpeg CLI 等按原名格式使用者选择。 */
++     * 拷回静默失败回落软解。MPP 的 10-bit 输出实为 16bit/样本高对齐，与
++     * P010 内存布局一致，直接把 P010 顶到首位即可按原样拷回；NV15 保留
++     * 次位，供按原名格式使用的调用方选择。 */
 +    if (ctx->sw_format == AV_PIX_FMT_NV15) {
 +        pix_fmts[0] = AV_PIX_FMT_P010;
 +        pix_fmts[1] = AV_PIX_FMT_NV15;
@@ -34,39 +26,3 @@ index d62f67e..1d1c752 100644
  
      *formats = pix_fmts;
      return 0;
- }
- 
-+/* NV15 每个 10-bit 样本占一个 LE 32bit 字（高 2 位为 padding），
-+ * 逐样本重排成 16-bit LE 即为 P010；Y 平面 w 个/行，UV 平面 w 个/行。 */
-+static int rkmpp_unpack_p010(const AVFrame *dst, const AVFrame *map)
-+{
-+    for (int y = 0; y < dst->height; y++) {
-+        const uint8_t *s = map->data[0] + (ptrdiff_t)y * map->linesize[0];
-+        uint8_t *d = dst->data[0] + (ptrdiff_t)y * dst->linesize[0];
-+        for (int x = 0; x < dst->width; x++)
-+            AV_WL16(d + 2 * x, AV_RL32(s + 4 * x) & 0x3FF);
-+    }
-+    for (int y = 0; y < (dst->height + 1) / 2; y++) {
-+        const uint8_t *s = map->data[1] + (ptrdiff_t)y * map->linesize[1];
-+        uint8_t *d = dst->data[1] + (ptrdiff_t)y * dst->linesize[1];
-+        for (int x = 0; x < dst->width; x++)
-+            AV_WL16(d + 2 * x, AV_RL32(s + 4 * x) & 0x3FF);
-+    }
-+    return 0;
-+}
-+
- static int rkmpp_transfer_data_from(AVHWFramesContext *hwfc,
-                                     AVFrame *dst, const AVFrame *src)
- {
-@@ -518,7 +548,10 @@ static int rkmpp_transfer_data_from(AVHWFramesContext *hwfc,
-     map->width  = dst->width;
-     map->height = dst->height;
- 
--    err = av_frame_copy(dst, map);
-+    if (hwfc->sw_format == AV_PIX_FMT_NV15 && dst->format == AV_PIX_FMT_P010)
-+        err = rkmpp_unpack_p010(dst, map);
-+    else
-+        err = av_frame_copy(dst, map);
-     if (err)
-         goto fail;
- 

@@ -62,8 +62,9 @@ ARG WLP_TAG=1.44
 # 5 = 去掉两包全部 Conflicts（crimson 桌面级联卸载事故修复，见 ac72ba8）。
 # 6 = mpv 默认 hwdec 改 rkmpp-copy（bf2c6b3）。
 # 7 = ffmpeg 拷回列表追加 P010（无效：mpv 拷回协商取列表第一项，仍命中 generic NV15）。
-# 8 = P010 顶到拷回列表首位：修 rkmpp-copy 对 10bit 回落软解，CM3588 实测驱动。
-ARG PKG_REV=8
+# 8 = P010 顶到拷回列表首位（自带 unpack 越界读段错误，废弃）。
+# 9 = 删 unpack 走原样 av_frame_copy：修 rkmpp-copy 10bit 回落软解，CM3588 实测。
+ARG PKG_REV=9
 
 # 源地址也做成 build-arg：国内构建或镜像失效时不用改 Dockerfile / build.sh，
 # 直接 --build-arg RGA_URL=... 换源即可（rga 的 GitHub 仓库已 404，只能走 gitee）。

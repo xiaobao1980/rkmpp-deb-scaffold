@@ -247,12 +247,13 @@ FFHASH="$(git -C ffmpeg rev-parse --short HEAD)"
 # 为什么必须有它：2026-11-03 收掉输入侧浮点时，pin 没变、源码没变，但产物字节变了
 # （mpp 的 git 装饰被归一，见说明书 §11.7）。版本号不动的话就是「同号不同字节」，
 # apt 不会认为需要升级，用户也没法靠版本号判断手里是哪份。
-# 兜底值必须与 Dockerfile ARG / workflow 默认一致（=8）：绕过容器直接跑本脚本时，
+# 兜底值必须与 Dockerfile ARG / workflow 默认一致（=9）：绕过容器直接跑本脚本时，
 # 回落到旧值会产出与历史同号不同字节的包（§11.6 治理过的事故形态）。
 # 3 = 发行版矩阵化；4 = ffmpeg 10bit NV15/NV20 pitch 补丁进栈；5 = 去 Conflicts 共存形态；
 # 7 = ffmpeg 拷回列表追加 P010（实测无效：mpv 取列表第一项，命中的仍是 generic NV15）；
-# 8 = P010 顶到拷回列表首位（rkmpp-copy 10bit 真硬解，2026-12-30 CM3588）。
-REV="${PKG_REV:-8}"
+# 8 = P010 顶到拷回列表首位（有效，但自带 32bit unpack 越界读段错误）；
+# 9 = 删 unpack：MPP 10bit 实为 16bit/样本高对齐，与 P010 同布局，原样拷回即可。
+REV="${PKG_REV:-9}"
 echo "${FFDATE}-${REV}" > /VERSION
 echo "ffmpeg 上游提交: $FFHASH ($FFDATE) → 包版本 $(cat /VERSION)"
 
