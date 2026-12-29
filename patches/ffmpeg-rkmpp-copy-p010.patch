@@ -1,8 +1,17 @@
 diff --git a/libavutil/hwcontext_rkmpp.c b/libavutil/hwcontext_rkmpp.c
-index d62f67e..43dc236 100644
+index d62f67e..590d538 100644
 --- a/libavutil/hwcontext_rkmpp.c
 +++ b/libavutil/hwcontext_rkmpp.c
-@@ -486,17 +486,43 @@ static int rkmpp_transfer_get_formats(AVHWFramesContext *ctx,
+@@ -18,6 +18,8 @@
+ 
+ #include "config.h"
+ 
++#include "intreadwrite.h"
++
+ #define _GNU_SOURCE
+ #include <fcntl.h>
+ #include <sys/mman.h>
+@@ -486,17 +488,43 @@ static int rkmpp_transfer_get_formats(AVHWFramesContext *ctx,
  {
      enum AVPixelFormat *pix_fmts;
  
@@ -47,7 +56,7 @@ index d62f67e..43dc236 100644
  static int rkmpp_transfer_data_from(AVHWFramesContext *hwfc,
                                      AVFrame *dst, const AVFrame *src)
  {
-@@ -518,7 +544,10 @@ static int rkmpp_transfer_data_from(AVHWFramesContext *hwfc,
+@@ -518,7 +546,10 @@ static int rkmpp_transfer_data_from(AVHWFramesContext *hwfc,
      map->width  = dst->width;
      map->height = dst->height;
  
