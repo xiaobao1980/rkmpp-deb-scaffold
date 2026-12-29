@@ -588,6 +588,33 @@ log "Step 8/11 编译 ffmpeg-rockchip ($FF_BRANCH)"
 cd "$WORK"
 fetch_src ffmpeg-rockchip ffmpeg-rockchip.tar.gz "$FF_BRANCH" "$FF_REPO"
 cd ffmpeg-rockchip
+# 10bit pitch 补丁（上游 8.1/9.0 均未修，2026-12 实测确认）：MPP 的 hor_stride 对
+# NV15/NV20 是像素数，DRM 描述符 pitch 要求字节数，漏乘 2 会让 planes[1].offset 与
+# linesize 全错位——10bit 零拷贝偏蓝、拷回在 imgutils.c 断言失败。
+# 内嵌而非引 patches/ 文件：本脚本按惯例要能单拷到构建机跑。
+# 用 patch -p1 而非 git apply：fetch_src 走镜像 tar 时源码树没有 .git。
+cat > /tmp/ff-10bit-pitch.patch <<'FF10BIT_EOF'
+--- a/libavcodec/rkmppdec.c
++++ b/libavcodec/rkmppdec.c
+@@ -650,6 +650,12 @@ static int rkmpp_export_frame(AVCodecContext *avctx, AVFrame *frame, MppFrame mp
+         layer->planes[0].offset = 0;
+         layer->planes[0].pitch  = mpp_frame_get_hor_stride(mpp_frame);
+ 
++        /* rk3576-10bit-pitch: MPP 的 hor_stride 对 10-bit 是像素数，而 DRM 描述符的
++         * pitch 要求字节。漏乘 2 时 planes[1].offset 与 linesize 全部错位，
++         * NV15/NV20 零拷贝采样蓝屏、拷回在 imgutils.c 断言失败。 */
++        if (layer->format == DRM_FORMAT_NV15 || layer->format == DRM_FORMAT_NV20)
++            layer->planes[0].pitch <<= 1;
++
+         layer->planes[1].object_index = 0;
+         layer->planes[1].offset = layer->planes[0].pitch * mpp_frame_get_ver_stride(mpp_frame);
+         layer->planes[1].pitch  = layer->planes[0].pitch;
+FF10BIT_EOF
+# 先 dry-run 门禁：打不上（上游已自行修复/代码漂移）就 die，不静默跳过
+patch -p1 --dry-run -N -i /tmp/ff-10bit-pitch.patch >/dev/null 2>&1 \
+  || die "ffmpeg 10bit pitch 补丁打不到 $FF_BRANCH 上（上游已修或代码漂移，需人工核对后调整）"
+patch -p1 -N -i /tmp/ff-10bit-pitch.patch || die "10bit pitch 补丁应用失败"
+log "  [补丁] ffmpeg 10bit NV15/NV20 pitch 已修正"
 ./configure \
   --prefix="$PREFIX" \
   --enable-shared --disable-static --enable-rpath \

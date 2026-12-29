@@ -60,6 +60,12 @@ RGA_TARBALL="${RGA_TARBALL:-/src/vendor/rga-jellyfin-rga.tar.gz}"
 # 不打这个补丁，mpv 里根本没有 --hwdec=rkmpp，整个包等于白做。
 MPV_RKMPP_PATCH="${MPV_RKMPP_PATCH:-/src/patches/mpv-rkmpp-hwdec.patch}"
 
+# ffmpeg-rockchip 的 10bit pitch 补丁（上游 8.1/9.0 分支均未修，2026-12 实测确认）：
+# rkmpp_export_frame() 对 NV15/NV20 直接把 MPP 的 hor_stride（像素数）当 DRM pitch
+# （字节数）用，planes[1].offset 与 linesize 全部错位 → 10bit 零拷贝偏蓝、拷回在
+# imgutils.c 断言失败。mpv 补丁 2/3 段刚把 NV15/NV20 支持加进来，这条是配套的地基。
+FFMPEG_10BIT_PATCH="${FFMPEG_10BIT_PATCH:-/src/patches/ffmpeg-rkmpp-10bit-pitch.patch}"
+
 # wayland：libwayland-client/cursor/egl 用发行版自带的（bookworm 1.21，满足 mpv 的 >=1.21）。
 # 但 wayland-protocols 必须 >= 1.41（mpv 的 meson 写 1.31 是过时的：wayland_common.c 无条件
 # 调 wp_color_manager_v1_get_version()，该 XML 从 1.41 才进协议列表），bookworm 的 1.31 会
@@ -206,6 +212,16 @@ echo "[3/8] ffmpeg-rockchip ($FFMPEG_REF → $FFMPEG_LIBDIR)"
 echo "============================================================"
 git_clone_ref "$FFMPEG_URL" "$FFMPEG_REF" ffmpeg
 pin_record ffmpeg ffmpeg "$FFMPEG_REF"
+# 10bit pitch 补丁：apply --check 门禁同 mpv 补丁，上游若自行修了这段就 fail 出声，
+# 提醒删补丁而不是静默双重左移（NV15/NV20 pitch 翻四倍比不修还坏）。
+[ -f "$FFMPEG_10BIT_PATCH" ] || { echo "FATAL: 找不到 10bit pitch 补丁 $FFMPEG_10BIT_PATCH"; exit 1; }
+if ! git -C ffmpeg apply --check "$FFMPEG_10BIT_PATCH" 2>/dev/null; then
+  echo "FATAL: 10bit pitch 补丁打不到 $FFMPEG_REF 上（上游已修或代码漂移，需人工核对）"
+  git -C ffmpeg apply --check --verbose "$FFMPEG_10BIT_PATCH" || true
+  exit 1
+fi
+git -C ffmpeg apply "$FFMPEG_10BIT_PATCH"
+echo "[补丁] ffmpeg 10bit NV15/NV20 pitch 已修正"
 FFDATE="$(git -C ffmpeg log -1 --format=%cd --date=format:%Y.%m.%d)"
 FFHASH="$(git -C ffmpeg rev-parse --short HEAD)"
 # 版本号 = <ffmpeg 提交日期>-<REV>。REV 是 debian revision，专用于「同一份上游源码、
@@ -214,10 +230,10 @@ FFHASH="$(git -C ffmpeg rev-parse --short HEAD)"
 # 为什么必须有它：2026-11-03 收掉输入侧浮点时，pin 没变、源码没变，但产物字节变了
 # （mpp 的 git 装饰被归一，见说明书 §11.7）。版本号不动的话就是「同号不同字节」，
 # apt 不会认为需要升级，用户也没法靠版本号判断手里是哪份。
-# 兜底值必须与 Dockerfile ARG / workflow 默认一致（=3）：绕过容器直接跑本脚本时，
+# 兜底值必须与 Dockerfile ARG / workflow 默认一致（=4）：绕过容器直接跑本脚本时，
 # 回落到旧值会产出与历史同号不同字节的包（§11.6 治理过的事故形态）。
-# 3 = 发行版矩阵化（原生基座 + Depends 自动反查 + build-info + 文件名带发行版）。
-REV="${PKG_REV:-3}"
+# 3 = 发行版矩阵化；4 = ffmpeg 10bit NV15/NV20 pitch 补丁进栈（内容变必须升 REV）。
+REV="${PKG_REV:-4}"
 echo "${FFDATE}-${REV}" > /VERSION
 echo "ffmpeg 上游提交: $FFHASH ($FFDATE) → 包版本 $(cat /VERSION)"
 
