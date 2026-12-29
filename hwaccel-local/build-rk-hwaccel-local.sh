@@ -215,6 +215,11 @@
 #        b. tune 先把探针输出收进变量，查退出码与有没有 PROFILE=，探针挂了要明确报
 #           "探针 X 退出码 N / 没给出结论"，而不是崩在无关变量上。
 #      同类裸读已全量排查：$DISPLAY 那处本来就有 ${DISPLAY:-} 保护，其余没有。
+#  27) 探针的 GL 降级闸补齐桌面侧：原先"无可用 GL 用户态 → GPU=no"只判无头环境
+#      （额外要求 DISPLAY/WAYLAND_DISPLAY 皆空），桌面会话下"有 libgbm、dri 只有
+#      swrast、包内兜底也不可用"的机器照发 gpu-next+零拷贝档，实际落到软件光栅
+#      （13b 警告的"像 GPU 生效却更慢"的桌面版）。改为桌面/无头同一判据 GL_GPU，
+#      不可用一律降级，桌面自然退回 xv/wlshm；GL_SRC=bundle 的裸板桌面不受影响。
 #===============================================================================
 set -euo pipefail
 
@@ -1058,12 +1063,21 @@ elif [ "$GBM" = yes ]; then
 else
   GL_WHY="系统无 GBM/mesa 用户态，包内 GL 兜底层也不可用"
 fi
-# EGL/GBM 真能建起渲染上下文才允许走 tty 直出的 gpu 后端：无 GBM backend 时 DRI 驱动也不算数
+# EGL/GBM 真能建起渲染上下文才允许走 gpu 后端：无 GBM backend 时 DRI 驱动也不算数
 # （openeuler 裸 image 实测：内核 renderD130 已绑 panfrost，但 /usr/lib64/gbm 与 dri 目录
 #   整个不存在——只看内核绑定会误判成有 GL，必须再要求用户态齐备。齐备的判据是 GL_GPU=yes：
 #   系统 mesa 或包内兜底层的 dri 目录里有能用、且不是 swrast 别名的 GPU 驱动）
-if [ "$GPU" = yes ] && [ "$GL_GPU" != yes ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-  GPU_WHY="内核已绑 $GPU_DRV 但${GL_WHY:-GL 用户态不可用}，无桌面时 GPU 后端不可用"
+# 【变更 27】这道闸原先只判无头环境（额外要求 DISPLAY/WAYLAND_DISPLAY 皆空）：桌面会话里
+#   "看得见 libgbm、dri 只有 swrast、包内兜底也不可用"的机器照发 gpu-next+零拷贝档，
+#   实际落到 kms_swrast/llvmpipe 软件光栅——正是 13b 在 tty 档警告的"像 GPU 生效却更慢"
+#   的桌面镜像版。现在桌面与无头同一判据：GL_GPU 不是 yes 就一律降级，桌面分支自然
+#   退回 xv/wlshm 软件档（GL_SRC=bundle 时探针已把 GL_GPU 置 yes，裸板桌面不受影响）。
+if [ "$GPU" = yes ] && [ "$GL_GPU" != yes ]; then
+  if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    GPU_WHY="内核已绑 $GPU_DRV 但${GL_WHY:-GL 用户态不可用}，无桌面时 GPU 后端不可用"
+  else
+    GPU_WHY="内核已绑 $GPU_DRV 但${GL_WHY:-GL 用户态不可用}，桌面 gpu 档只会落软件光栅，降为软件档"
+  fi
   GPU=no
 fi
 [ -n "$GPU_WHY" ] || if [ "$GPU" = yes ]; then GPU_WHY="render 节点 $GPU_NODE 绑定 $GPU_DRV，GL 出处=$GL_SRC(驱动 $GL_DRIVER)"; else GPU_WHY="未发现 GPU 渲染驱动"; fi

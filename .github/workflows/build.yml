@@ -92,7 +92,9 @@ on:
         default: ""
         type: string
   schedule:
-    - cron: "0 2 * * 1"         # 每周一 02:00 UTC 追上游
+    - cron: "0 2 * * 1"         # 每周一 02:00 UTC 定时重编。注意 pin 钉死为 SHA，
+                                # 这次触发「追不到」上游，实际用途是回归巡检：验证
+                                # 构建链路仍通、产物与上周逐字节一致；追上游靠显式换 pin
   push:
     tags: ["v*"]                # 打 tag 时构建并发布 Release
 
