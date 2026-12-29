@@ -66,13 +66,20 @@ esac
 # /usr/local 路径 = 本栈自带（mpp/rga/libplacebo/ffmpeg/libdisplay-info），一律排除；
 # 任何 "not found" 或查不到属主的系统库都显式失败，不允许静默漏依赖。
 derive_deps() {
-  local stage="$1" f path pkg unresolved="" bad=0 deps=""
+  local stage="$1" f path rp pkg unresolved="" bad=0 deps=""
   while IFS= read -r f; do
     while IFS= read -r path; do
       case "$path" in
         /usr/local/*|/lib/ld-linux*) continue ;;
       esac
-      pkg="$(dpkg-query -S "$path" 2>/dev/null | cut -d: -f1 | LC_ALL=C sort | sed -n 1p)"
+      # deepin25 基座不是 merged-usr：ldd 报出 /lib/aarch64-linux-gnu/xxx 软链路径，
+      # 而 dpkg 路径库里记录的是 /usr/lib/... 真身，直接 -S 查会 miss 属主。
+      # 先按原路径查，miss 再按 readlink -f 规范化后的真身路径补查。
+      # 外层 || true 是必须的：dpkg-query 查不到时返回非零，pipefail + set -e 会让
+      # 赋值直接杀掉整个脚本（deepin25 首跑就死在这，FATAL 诊断行一条都没打出来）。
+      rp="$(readlink -f "$path" 2>/dev/null || printf '%s' "$path")"
+      pkg="$( { dpkg-query -S "$path" 2>/dev/null || dpkg-query -S "$rp" 2>/dev/null || true; } \
+             | cut -d: -f1 | LC_ALL=C sort | sed -n 1p )"
       if [ -n "$pkg" ]; then
         deps+="$pkg"$'\n'
       else
@@ -80,7 +87,7 @@ derive_deps() {
       fi
     done < <(ldd "$f" 2>/dev/null | awk '$2=="=>" && $3 ~ /^\// {print $3}')
     local nf
-    nf="$(ldd "$f" 2>/dev/null | awk '/not found/{printf "%s ", $1}')"
+    nf="$( { ldd "$f" 2>/dev/null || true; } | awk '/not found/{printf "%s ", $1}')"
     if [ -n "$nf" ]; then
       unresolved+="  $f -> not found: $nf"$'\n'; bad=1
     fi
