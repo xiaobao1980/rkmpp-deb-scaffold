@@ -1,0 +1,11 @@
+#!/bin/sh
+# rkmpp-stack postrm：卸载后刷新 ld.so 缓存，清掉 /usr/local/lib（MPP/RGA）与
+# /usr/local/lib/ffmpeg-rkmpp 的陈旧条目。postinst 装了 ldconfig，反向必须补上，
+# 否则 purged 后缓存仍指向已删除的 .so，直到下次全局 ldconfig 才自愈。
+set -e
+case "$1" in
+  remove|purge|abort-install|abort-upgrade|disappear)
+    if command -v ldconfig >/dev/null 2>&1; then ldconfig; fi
+    ;;
+esac
+exit 0

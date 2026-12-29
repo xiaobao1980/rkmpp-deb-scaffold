@@ -1,0 +1,10 @@
+#!/bin/sh
+# mpv-rkmpp postrm：卸载后刷新 ld.so 缓存，清掉 /usr/local/lib 里随包分发的
+# libplacebo / libdisplay-info 的陈旧条目（与 rkmpp-stack postrm 同理）。
+set -e
+case "$1" in
+  remove|purge|abort-install|abort-upgrade|disappear)
+    if command -v ldconfig >/dev/null 2>&1; then ldconfig; fi
+    ;;
+esac
+exit 0

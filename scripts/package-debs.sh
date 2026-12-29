@@ -54,6 +54,11 @@ assemble() {
   sed "s/@VERSION@/$VER/g" "$PKG/$name/DEBIAN/control" > "$root/DEBIAN/control"
   cp "$PKG/$name/DEBIAN/postinst" "$root/DEBIAN/postinst"
   chmod 755 "$root/DEBIAN/postinst"
+  # postrm：卸载后刷 ldconfig，清掉 /usr/local 库的缓存残留
+  if [ -f "$PKG/$name/DEBIAN/postrm" ]; then
+    cp "$PKG/$name/DEBIAN/postrm" "$root/DEBIAN/postrm"
+    chmod 755 "$root/DEBIAN/postrm"
+  fi
   # 可选的 conffiles（mpv-rkmpp 用它声明 /etc/mpv/mpv.conf）
   if [ -f "$PKG/$name/DEBIAN/conffiles" ]; then
     cp "$PKG/$name/DEBIAN/conffiles" "$root/DEBIAN/conffiles"

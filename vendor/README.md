@@ -33,8 +33,8 @@ git -C /tmp/rgasrc archive --format=tar.gz --prefix=rga/ \
 git -C /tmp/rgasrc rev-parse HEAD    # 把新 commit 写回本文件
 ```
 
-上游一旦更新 commit，只需替换本文件并同步 `RGA_REF`（`build.sh` 默认 `jellyfin-rga`），
-`RGA_TARBALL` 指向的仍是这个路径，无需改构建逻辑。
+上游一旦更新 commit，只需替换本文件并同步 `RGA_REF`（`build.sh` 默认钉的是完整
+commit SHA，不是分支名），`RGA_TARBALL` 指向的仍是这个路径，无需改构建逻辑。
 
 ## 构建时如何使用
 

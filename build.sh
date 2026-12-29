@@ -40,6 +40,9 @@ FFMPEG_URL="${FFMPEG_URL:-https://github.com/nyanmisaka/ffmpeg-rockchip.git}"
 LDI_URL="${LDI_URL:-https://gitlab.freedesktop.org/emersion/libdisplay-info.git}"
 # wayland-protocols：同上，只用于构建（mpv 需要 >= 1.41 的协议 XML）。
 WLP_URL="${WLP_URL:-https://gitlab.freedesktop.org/wayland/wayland-protocols.git}"
+# mpv / libplacebo：同样做成可覆盖，与其余上游一个口径（换镜像不改本文件）。
+MPV_URL="${MPV_URL:-https://github.com/mpv-player/mpv.git}"
+LIBPLACEBO_URL="${LIBPLACEBO_URL:-https://github.com/haasn/libplacebo.git}"
 
 # librga 源码：nyanmisaka/rga 只在 gitee，GitHub 上同名仓库已 404；而 gitee 对境外 IP
 # 返回 401（不是 404），GitHub Actions 的 runner 全在境外，clone 会报
@@ -201,7 +204,9 @@ FFHASH="$(git -C ffmpeg rev-parse --short HEAD)"
 # 为什么必须有它：2026-11-03 收掉输入侧浮点时，pin 没变、源码没变，但产物字节变了
 # （mpp 的 git 装饰被归一，见说明书 §11.7）。版本号不动的话就是「同号不同字节」，
 # apt 不会认为需要升级，用户也没法靠版本号判断手里是哪份。
-REV="${PKG_REV:-1}"
+# 兜底值必须与 Dockerfile ARG / workflow 默认一致（=2）：绕过容器直接跑本脚本时，
+# 回落到 1 会产出与 2026-11-03 之前历史产物同号不同字节的包（§11.6 治理过的事故形态）。
+REV="${PKG_REV:-2}"
 echo "${FFDATE}-${REV}" > /VERSION
 echo "ffmpeg 上游提交: $FFHASH ($FFDATE) → 包版本 $(cat /VERSION)"
 
@@ -249,7 +254,7 @@ echo "[断言通过] rkmpp 解码/编码/rkrga 滤镜在位，库位于 $FFMPEG_
 echo "============================================================"
 echo "[4/8] libplacebo ($LIBPLACEBO_TAG，mpv 0.41 要求 >= 6.338.2)"
 echo "============================================================"
-git_clone_ref https://github.com/haasn/libplacebo.git "$LIBPLACEBO_TAG" libplacebo recursive
+git_clone_ref "$LIBPLACEBO_URL" "$LIBPLACEBO_TAG" libplacebo recursive
 pin_record libplacebo libplacebo "$LIBPLACEBO_TAG"
 meson setup libplacebo/build libplacebo \
   --prefix="$PREFIX" --libdir=lib \
@@ -313,7 +318,7 @@ echo "[wayland-protocols] 生效版本: $WLP_VER（必须 >= 1.41，否则 mpv �
 echo "============================================================"
 echo "[7/8] mpv ($MPV_TAG + rkmpp 补丁)"
 echo "============================================================"
-git_clone_ref https://github.com/mpv-player/mpv.git "$MPV_TAG" mpv
+git_clone_ref "$MPV_URL" "$MPV_TAG" mpv
 pin_record mpv mpv "$MPV_TAG"
 
 # 汇总七个上游的实际 commit。复现历史产物时照这张表覆盖对应变量即可；

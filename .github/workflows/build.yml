@@ -65,6 +65,16 @@ on:
         required: false
         default: "https://gitlab.freedesktop.org/wayland/wayland-protocols.git"
         type: string
+      mpv_url:
+        description: "MPV_URL"
+        required: false
+        default: "https://github.com/mpv-player/mpv.git"
+        type: string
+      libplacebo_url:
+        description: "LIBPLACEBO_URL"
+        required: false
+        default: "https://github.com/haasn/libplacebo.git"
+        type: string
       # ===== 其他 =====
       pkg_rev:
         description: "PKG_REV（debian revision；改打包逻辑而不改上游时递增）"
@@ -111,6 +121,8 @@ jobs:
       FFMPEG_URL: ${{ inputs.ffmpeg_url || 'https://github.com/nyanmisaka/ffmpeg-rockchip.git' }}
       LDI_URL: ${{ inputs.ldi_url || 'https://gitlab.freedesktop.org/emersion/libdisplay-info.git' }}
       WLP_URL: ${{ inputs.wlp_url || 'https://gitlab.freedesktop.org/wayland/wayland-protocols.git' }}
+      MPV_URL: ${{ inputs.mpv_url || 'https://github.com/mpv-player/mpv.git' }}
+      LIBPLACEBO_URL: ${{ inputs.libplacebo_url || 'https://github.com/haasn/libplacebo.git' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -129,6 +141,8 @@ jobs:
           echo "FFMPEG_URL=$FFMPEG_URL"
           echo "LDI_URL=$LDI_URL"
           echo "WLP_URL=$WLP_URL"
+          echo "MPV_URL=$MPV_URL"
+          echo "LIBPLACEBO_URL=$LIBPLACEBO_URL"
 
       - name: 释放磁盘空间（ffmpeg 编译树很大）
         run: |
@@ -151,6 +165,8 @@ jobs:
             --build-arg FFMPEG_URL="$FFMPEG_URL" \
             --build-arg LDI_URL="$LDI_URL" \
             --build-arg WLP_URL="$WLP_URL" \
+            --build-arg MPV_URL="$MPV_URL" \
+            --build-arg LIBPLACEBO_URL="$LIBPLACEBO_URL" \
             --build-arg PKG_REV="$PKG_REV"
 
       - name: 显示产物

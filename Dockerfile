@@ -51,6 +51,8 @@ ARG RGA_URL=https://gitee.com/nyanmisaka/rga.git
 ARG FFMPEG_URL=https://github.com/nyanmisaka/ffmpeg-rockchip.git
 ARG LDI_URL=https://gitlab.freedesktop.org/emersion/libdisplay-info.git
 ARG WLP_URL=https://gitlab.freedesktop.org/wayland/wayland-protocols.git
+ARG MPV_URL=https://github.com/mpv-player/mpv.git
+ARG LIBPLACEBO_URL=https://github.com/haasn/libplacebo.git
 
 # 说明：bookworm 自带 meson 1.0.1，而 mpv 0.41 要求 >= 1.3.0，故用 pip 装新版；
 # Debian 12 起 python 标了 EXTERNALLY-MANAGED，pip 装系统前缀必须带 --break-system-packages。
@@ -81,7 +83,8 @@ ENV MPP_REF=${MPP_REF} RGA_REF=${RGA_REF} FFMPEG_REF=${FFMPEG_REF} \
     MPV_TAG=${MPV_TAG} LIBPLACEBO_TAG=${LIBPLACEBO_TAG} \
     LDI_TAG=${LDI_TAG} WLP_TAG=${WLP_TAG} PKG_REV=${PKG_REV} \
     MPP_URL=${MPP_URL} RGA_URL=${RGA_URL} FFMPEG_URL=${FFMPEG_URL} \
-    LDI_URL=${LDI_URL} WLP_URL=${WLP_URL}
+    LDI_URL=${LDI_URL} WLP_URL=${WLP_URL} \
+    MPV_URL=${MPV_URL} LIBPLACEBO_URL=${LIBPLACEBO_URL}
 
 COPY build.sh ./
 COPY patches ./patches
@@ -94,7 +97,7 @@ COPY packaging ./packaging
 COPY scripts ./scripts
 # mpv 系统级配置的唯一来源（打包时装成 /etc/mpv/mpv.conf）
 COPY mpv-rk35xx.conf ./
-RUN chmod +x scripts/*.sh scripts/rkmpp-verify packaging/*/DEBIAN/postinst \
+RUN chmod +x scripts/*.sh scripts/rkmpp-verify packaging/*/DEBIAN/postinst packaging/*/DEBIAN/postrm \
  && ./scripts/package-debs.sh
 
 # 最终镜像只含 deb，--output type=local 直接导出到宿主 ./out
