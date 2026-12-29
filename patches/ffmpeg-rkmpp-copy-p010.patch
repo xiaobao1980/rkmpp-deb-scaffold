@@ -1,5 +1,5 @@
 diff --git a/libavutil/hwcontext_rkmpp.c b/libavutil/hwcontext_rkmpp.c
-index d62f67e..590d538 100644
+index d62f67e..1d1c752 100644
 --- a/libavutil/hwcontext_rkmpp.c
 +++ b/libavutil/hwcontext_rkmpp.c
 @@ -18,6 +18,8 @@
@@ -11,7 +11,7 @@ index d62f67e..590d538 100644
  #define _GNU_SOURCE
  #include <fcntl.h>
  #include <sys/mman.h>
-@@ -486,17 +488,43 @@ static int rkmpp_transfer_get_formats(AVHWFramesContext *ctx,
+@@ -486,17 +488,45 @@ static int rkmpp_transfer_get_formats(AVHWFramesContext *ctx,
  {
      enum AVPixelFormat *pix_fmts;
  
@@ -22,11 +22,13 @@ index d62f67e..590d538 100644
  
      pix_fmts[0] = ctx->sw_format;
      pix_fmts[1] = AV_PIX_FMT_NONE;
-+    /* rk3588-copy-p010: NV15 是 32bit packed 的 10-bit 布局，下游播放器
-+     * （如 mpv 0.41）没有对应 sw 映射，只报 nv15 会让拷回协商直接失败、
-+     * 回落软解。追加解包等价的 P010 作为可选目标。 */
++    /* rk3588-copy-p010: NV15 带 BITSTREAM 标志，mpv 0.41 的拷回格式协商
++     * 取列表第一个能解析的格式，nv15 走 generic pixdesc 推算后布局错误、
++     * 拷回静默失败回落软解。sw 为 NV15 时把解包等价的 P010 顶到首位，
++     * NV15 保留在后，供 ffmpeg CLI 等按原名格式使用者选择。 */
 +    if (ctx->sw_format == AV_PIX_FMT_NV15) {
-+        pix_fmts[1] = AV_PIX_FMT_P010;
++        pix_fmts[0] = AV_PIX_FMT_P010;
++        pix_fmts[1] = AV_PIX_FMT_NV15;
 +        pix_fmts[2] = AV_PIX_FMT_NONE;
 +    }
  
@@ -56,7 +58,7 @@ index d62f67e..590d538 100644
  static int rkmpp_transfer_data_from(AVHWFramesContext *hwfc,
                                      AVFrame *dst, const AVFrame *src)
  {
-@@ -518,7 +546,10 @@ static int rkmpp_transfer_data_from(AVHWFramesContext *hwfc,
+@@ -518,7 +548,10 @@ static int rkmpp_transfer_data_from(AVHWFramesContext *hwfc,
      map->width  = dst->width;
      map->height = dst->height;
  
