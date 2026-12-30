@@ -233,6 +233,12 @@ FF_REPO="https://github.com/nyanmisaka/ffmpeg-rockchip.git"
 FF_BRANCH="8.1"                    # 上游 rkmpp/rkrga 全支持；master 已是 ffmpeg 9.1(lavc 63)，切换前先看 GATE
 MPV_REPO="https://github.com/mpv-player/mpv.git"
 MPV_TAG="v0.41.0"                  # meson>=1.3.0；libplacebo>=6.338.2 为硬依赖
+# mpv 的 rkmpp hwdec 补丁（boogie/nyanmisaka 三段式 format-patch，上游 mpv 未合并）。
+# 不打它，mpv 里没有 --hwdec=rkmpp/-copy/-zero，整个媒体栈对 mpv 失效，Step 9 GATE-3 会 die。
+# 默认按脚本自身位置定位同仓 ../patches/；单拷本脚本到构建机时把 patches/ 一并带上，
+# 或直接传 MPV_RKMPP_PATCH=<绝对路径>。与 deb 路径 build.sh 的 MPV_RKMPP_PATCH 同名口径。
+_MPV_PATCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)"
+MPV_RKMPP_PATCH="${MPV_RKMPP_PATCH:-$_MPV_PATCH_DIR/patches/mpv-rkmpp-hwdec.patch}"
 LIBPLACEBO_VER="6.338.2"           # mpv 0.41 的下限；与板上已验证产物同版本
 LIBDISPLAY_INFO_VER="0.2.0"
 DAV1D_VER="1.5.4"                  # AV1 软解兜底
@@ -645,6 +651,29 @@ log "GATE-1 通过（10 个 *_rkmpp 解码器 + scale_rkrga）"
 log "Step 9/11 编译 mpv ($MPV_TAG，三显示后端 + alsa + gpu-next)"
 cd "$WORK"
 fetch_src mpv mpv.tar.gz "$MPV_TAG" "$MPV_REPO"
+# ---- mpv rkmpp hwdec 补丁：不打就没有 --hwdec=rkmpp，openEuler tar 直接退软解 ----
+# 这是 git format-patch（含 From/Subject/diffstat 头的三段），git apply 会整体应用且
+# 不要求源码树有 .git（镜像 tar 解出的树没有 .git，正是上面 ffmpeg 补丁 L595 说的那类）；
+# git apply 不可用时退 patch -p1。marker 幂等，兼容 KEEP_STAGE=1 增量重跑。
+[ -f "$MPV_RKMPP_PATCH" ] \
+  || die "找不到 mpv rkmpp 补丁：$MPV_RKMPP_PATCH（带上同仓 patches/，或传 MPV_RKMPP_PATCH=<路径>）"
+if grep -q 'hwcontext_fns_rkmpp' "$WORK/mpv/video/hwdec.c" 2>/dev/null; then
+  log "  [补丁] mpv rkmpp 已在（增量重跑），跳过"
+else
+  if git -C "$WORK/mpv" apply --check "$MPV_RKMPP_PATCH" 2>/dev/null; then
+    git -C "$WORK/mpv" apply "$MPV_RKMPP_PATCH" || die "mpv rkmpp 补丁应用失败（git apply）"
+  elif patch -p1 --forward -N -d "$WORK/mpv" -i "$MPV_RKMPP_PATCH" >/dev/null 2>&1; then
+    :
+  else
+    die "mpv rkmpp 补丁打不到 $MPV_TAG 上：上游 mpv 代码漂移，需 rebase patches/mpv-rkmpp-hwdec.patch"
+  fi
+  grep -q 'hwcontext_fns_rkmpp' "$WORK/mpv/video/hwdec.c" \
+    || die "补丁声称成功但 video/hwdec.c 缺 hwcontext_fns_rkmpp（异常，核对补丁内容）"
+  # 删 .git：mpv 的 vcs_tag 否则因打了补丁变成 "v0.41.0-dev-…-dirty"；删后回退干净
+  # "v0.41.0"，与 deb 路径 build.sh 同口径，也利于可复现。tar 路径本就无 .git，无碍。
+  rm -rf "$WORK/mpv/.git"
+  log "  [补丁] mpv rkmpp hwdec 已应用（rkmpp / -copy / -zero + overlay 后端）"
+fi
 rm -rf build-mpv
 
 # 为什么这里要管 wayland-protocols（CI 上曾死在 mpv 的 292/298）：
@@ -745,6 +774,9 @@ log "GATE-2 通过"
 gate "GATE-3：mpv 功能面——rkmpp 硬解 / alsa 音频 / gpu-next 渲染"
 run_mpv() { LD_LIBRARY_PATH="$STAGE$PREFIX/lib:$STAGE$PREFIX/lib64" "$MPV" --no-config "$@"; }
 run_mpv --hwdec=help 2>/dev/null | grep -q rkmpp || die "mpv 未列出 rkmpp 硬解——检查 ffmpeg rkmpp 解码器"
+# 对「真正进 tar 的二进制」再直接 grep 一次 rkmpp 串：staging 与产物同份时无非多余，
+# 万一二者不同份（历史事故形态）则当场出声，而非等装机后才发现 mpv 是软的。
+grep -aq rkmpp "$MPV" || die "进 tar 的 mpv 二进制里没有 rkmpp 串（补丁未落进最终产物？）"
 # rkmpp-copy 是 tune/mpv-auto 的默认档（无 GPU 场景唯一可靠路径），必须真的可选
 run_mpv --hwdec=help 2>/dev/null | grep -qw rkmpp-copy || die "mpv 未列出 rkmpp-copy——默认 hwdec 会失效"
 # alsa 后端断言：AO 后端编译期定死，无声事故防回归（v1.1 教训）
