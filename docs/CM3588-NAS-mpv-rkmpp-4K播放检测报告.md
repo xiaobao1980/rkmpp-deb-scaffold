@@ -152,8 +152,12 @@ cat /usr/local/share/rkmpp-stack/build-info
 
 ## 10. 遗留事项
 
-1. 板端目前装 **-11 deb + 热改配置**，与 -12 默认等效；建议下次方便时装 -12
-   让 `/etc/mpv/mpv.conf` 由 dpkg 接管（Release: `v2026.10.25-12`，五发行版资产已核验）。
+1. ~~板端目前装 **-11 deb + 热改配置**，与 -12 默认等效；建议下次方便时装 -12
+   让 `/etc/mpv/mpv.conf` 由 dpkg 接管（Release: `v2026.10.25-12`，五发行版资产已核验）。~~
+   **✅ 已闭环（2026-12-30）**：`rkmpp-stack` / `mpv-rkmpp` 均升级至 `2026.10.25-12`
+   （trixie，MD5 `2d00b2f3…` / `acb8a13e…` 与发布资产一致），postinst 自检通过；
+   `/etc/mpv/mpv.conf` 已由包接管为 -12 默认（旧热改配置留档 `mpv.conf.dpkg-old`），
+   复测四条片源 `hwdec-current` 全部 `rkmpp`、满帧率。§2/§5 记录的为升级前 -11 状态。
 2. RK3576（openEuler 路径）的 10bit 零拷贝 **尚无板上数字**，openEuler 脚本已按
    本结论撤销 pitch 补丁并改为"先试后退"，装机后需复跑 §4 全套检测确认。
 3. Panfrost 对 P010 纹理渲染偏色（§7.4）未上游修复前，`rkmpp-copy` 只作应急备选。
