@@ -98,6 +98,10 @@ on:
         required: false
         default: ""
         type: string
+      # 注意：release_tag 发的 tag 由 softprops 以 GITHUB_TOKEN 创建，不会再触发任何
+      # workflow——openEuler tar（build-openeuler-hwaccel.yml）不会被顺带构建/挂载。
+      # 正式发版让 deb 与 openEuler tar 进同一 Release：直接 push v* tag，两条流水线
+      # 都由 push.tags 触发并各自发布（见 README「正式发布约定」）。
   schedule:
     - cron: "0 2 * * 1"         # 每周一 02:00 UTC 定时重编。注意 pin 钉死为 SHA，
                                 # 这次触发「追不到」上游，实际用途是回归巡检：验证

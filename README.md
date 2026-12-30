@@ -66,6 +66,31 @@ gh workflow run build.yml --ref main -f distro=all -f release_tag=v<版本>   # 
 gh workflow run build-openeuler-hwaccel.yml --ref main                      # openEuler tar.gz
 ```
 
+### 正式发布约定（让 deb 与 openEuler tar 都进同一个 Release）
+
+上面的 dispatch 命令是**试跑**口径：两条流水线手动触发时都只出 workflow
+artifact，不进 Release。坑有两个：
+
+1. `build.yml` 用 `release_tag` 输入发 Release 时，tag 是 softprops 动作以
+   GITHUB_TOKEN 创建的——**GITHUB_TOKEN 创建的 tag 不会触发任何工作流**，
+   openEuler 那条不会被带起来；
+2. `build-openeuler-hwaccel.yml` 只在 **push `v*` tag** 触发时才自动传 Release。
+
+所以正式发布走 tag 优先的顺序，两条流水线都会被同一 tag 触达、产物落到同一
+Release（两条都配了打 tag 自动发布）：
+
+```bash
+git tag v<版本> && git push origin v<版本>     # 同时触发 build.yml 与 openEuler 流水线
+```
+
+已经只用 dispatch 发过 Release、想补挂 openEuler tar 的，手动回填即可：
+
+```bash
+gh run download <run-id> -n rk-hwaccel-local-main -D /tmp/oe      # 取 tar+sha256+install.sh+VERIFY.txt
+cd /tmp/oe && sha256sum -c *.sha256                                # 先校验
+gh release upload v<版本> rk-hwaccel-local-*.tar.gz{,.sha256} install.sh VERIFY.txt
+```
+
 Actions 运行记录用 `cleanup-runs.yml` 手动整清（与 armbian-custom-builds 同款做法）：
 触发时在 confirm 输入 `YES` 才会删除全部「已完成」的 run（不可逆，自动跳过进行中与自身）。
 注意删 run 会连带删其 logs 与 artifacts；Release 附件不受影响。

@@ -3,7 +3,11 @@
 #   hwaccel-local/build-openeuler-hwaccel.sh   单一构建脚本，产出 tar.gz + install.sh
 #   基座 openEuler 24.03 LTS SP4（glibc 2.38）；产物只依赖 rk35xx vendor 内核的
 #   /dev/mpp_service，openEuler/deepin/Debian/Ubuntu 通用
-# 触发：Actions 页手动 Run workflow，或打 v* tag（自动出 Release）
+# 触发：Actions 页手动 Run workflow（只出 artifact），或 push v* tag（自动进 Release）。
+#   正式发布约定：先 `git tag vX.Y.Z-N && git push origin vX.Y.Z-N`，build.yml 与本条
+#   会被同一 tag 触达、产物落进同一 Release。别指望 deb Release 的 release_tag 输入顺带
+#   触发本流水线——那个 tag 是 softprops 以 GITHUB_TOKEN 创建的，GITHUB_TOKEN 创建的
+#   tag 不再触发任何工作流（详见 README「正式发布约定」；漏挂时用 gh release upload 补）。
 name: build-openeuler-hwaccel
 
 on:
