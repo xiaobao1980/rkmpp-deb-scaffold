@@ -25,6 +25,8 @@ openEuler 是 rpm 系无 dpkg，走独立的 tar.gz 流水线（自闭环装进 
 
 Release 附件里取四个文件：`rk-hwaccel-local-<时间戳>_openeuler2403sp4_arm64.tar.gz`、同名 `.sha256`、`install.sh`、`VERIFY.txt`（文件名后缀标的是构建基座：openEuler 24.03 LTS SP4 / arm64，产物本身跨发行版通用）。
 
+> **适用边界**：本 tar 是**板侧后装 / 跨发行版加装包**——给已出货、不想重刷的板子热修，或 deepin / Debian / Ubuntu 等不便重建镜像的机器加装。**不要拿它当 openEuler 交付镜像的媒体栈来源**：出镜像请用姊妹仓 [`openeuler-rockchip-builds`](https://github.com/xiaobao1980/openeuler-rockchip-builds) 的 `integrate-desktop.sh`（同源 ffmpeg 9.1、pitch 已撤销，构建期 chroot 编译并过 `verify-image.sh` 断言）。`install.sh` 依赖运行态 systemd/udev，本就不是构建期组件。
+
 ```bash
 # 1) 校验（.sha256 是相对文件名，与 tar 同目录直接 -c）
 sha256sum -c rk-hwaccel-local-*.tar.gz.sha256
