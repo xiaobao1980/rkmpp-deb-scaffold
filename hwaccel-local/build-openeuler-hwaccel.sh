@@ -58,6 +58,9 @@
 #   3) 删掉生成的 profile-allow 行：0.41 无此选项，写了会让整份 mpv.conf 解析失败。
 #   4) 10bit 分叉：桌面会话内 10bit 用 rkmpp-copy（实测比零拷贝快 3 倍：0.58 vs 0.18x）；
 #      无 GPU 的 tty 直出才用 AFBC+RGA（它是"能否显示"的正确性开关，不是提速开关）。
+#      【2026-12-30 撤销该分叉】当时的"零拷贝慢 3 倍"做在带错误 pitch 补丁的 ffmpeg 上
+#      （见下面 ffmpeg 段的撤销说明），补丁撤销后 CM3588 复核 10bit 零拷贝正常；
+#      桌面 10bit 不再强制 copy。AFBC+RGA 的定位（正确性开关）不变。
 #   5) ffprobe 取片源属性改按字段名取（裸值顺序会变，实测把 60fps 读成 0、
 #      pix_fmt 读成 "60/1"，导致高帧率/10bit 判定全错）；新增 8K 档识别。
 #   6) 芯片能力事实（写进装机输出）：RK3576 无 AV1 硬解（回落 dav1d，4K60 约 0.9x）；
@@ -105,7 +108,8 @@
 #      兜底层判定与 GLES 档拿不到值，裸机的包内 mesa 等于白装。
 #  11) tty+GLES 的零拷贝（rkmpp→drm_prime→GBM）没有板上数字，所以开机配置仍发
 #      rkmpp-copy，只由 mpv-auto 单次试错验证：5 秒内非零退出才退回 copy 重放并打印原因
-#      （关掉：MPV_ZC_TRIAL=0）。10bit 不试（桌面实测零拷贝慢 3 倍）。
+#      （关掉：MPV_ZC_TRIAL=0）。【2026-12-30 更正】原写"10bit 不试"依据的桌面实测做在带
+#      错误 pitch 补丁的 ffmpeg 上，已撤销，10bit 一并进试错（见 v2.1 第 4 条更正）。
 #  12) 离线仿真（14 例代际 + 7 例 Vulkan 闸门 + 9 例档位 + 11 例端到端）踩到的四个真缺陷：
 #      a. ffprobe 的 r_frame_rate 没有斜杠时 ${RATE##*/} 把分子当分母，60fps 片算成
 #         1000m/1000fps → 判成低帧率、降帧滤镜不发（现按 x/1 处理）；
@@ -601,34 +605,14 @@ if git -C "$WORK/ffmpeg-rockchip" rev-parse -q --verify "$FFMPEG_PIN^{commit}" >
   git -C "$WORK/ffmpeg-rockchip" checkout -q "$FFMPEG_PIN" 2>/dev/null || log "  注意：切 ffmpeg pin 失败，以分支 HEAD 为准"
 fi
 cd ffmpeg-rockchip
-# 10bit pitch 补丁（上游 8.1/9.0/9.1 均未修，2026-12 实测确认；已实克隆 9.1 dry-run 验过可打上、
-#   且落在 rkmpp_export_frame 的线性(非 AFBC)分支）：MPP 的 hor_stride 对
-# NV15/NV20 是像素数，DRM 描述符 pitch 要求字节数，漏乘 2 会让 planes[1].offset 与
-# linesize 全错位——10bit 零拷贝偏蓝、拷回在 imgutils.c 断言失败。
-# 内嵌而非引 patches/ 文件：本脚本按惯例要能单拷到构建机跑。
-# 用 patch -p1 而非 git apply：fetch_src 走镜像 tar 时源码树没有 .git。
-cat > /tmp/ff-10bit-pitch.patch <<'FF10BIT_EOF'
---- a/libavcodec/rkmppdec.c
-+++ b/libavcodec/rkmppdec.c
-@@ -650,6 +650,12 @@ static int rkmpp_export_frame(AVCodecContext *avctx, AVFrame *frame, MppFrame mp
-         layer->planes[0].offset = 0;
-         layer->planes[0].pitch  = mpp_frame_get_hor_stride(mpp_frame);
- 
-+        /* rk3576-10bit-pitch: MPP 的 hor_stride 对 10-bit 是像素数，而 DRM 描述符的
-+         * pitch 要求字节。漏乘 2 时 planes[1].offset 与 linesize 全部错位，
-+         * NV15/NV20 零拷贝采样蓝屏、拷回在 imgutils.c 断言失败。 */
-+        if (layer->format == DRM_FORMAT_NV15 || layer->format == DRM_FORMAT_NV20)
-+            layer->planes[0].pitch <<= 1;
-+
-         layer->planes[1].object_index = 0;
-         layer->planes[1].offset = layer->planes[0].pitch * mpp_frame_get_ver_stride(mpp_frame);
-         layer->planes[1].pitch  = layer->planes[0].pitch;
-FF10BIT_EOF
-# 先 dry-run 门禁：打不上（上游已自行修复/代码漂移）就 die，不静默跳过
-patch -p1 --dry-run -N -i /tmp/ff-10bit-pitch.patch >/dev/null 2>&1 \
-  || die "ffmpeg 10bit pitch 补丁打不到 $FF_BRANCH 上（上游已修或代码漂移，需人工核对后调整）"
-patch -p1 -N -i /tmp/ff-10bit-pitch.patch || die "10bit pitch 补丁应用失败"
-log "  [补丁] ffmpeg 10bit NV15/NV20 pitch 已修正"
+# 【2026-12-30 撤销 ffmpeg 10bit pitch 补丁】此处曾嵌入 ff-10bit-pitch.patch
+#   （对 NV15/NV20 把 rkmpp_export_frame 的 layer->planes[0].pitch <<= 1），
+#   前提是"MPP 的 hor_stride 对 10bit 是像素数"——CM3588(RK3588) 实测证伪：
+#   MPP 对 3840 宽的 NV15 返回 hor_stride=4864（=4800 数据 + 64 对齐），单位本就是字节。
+#   再乘 2 反而让 planes[1].offset 与 linesize 全部错位：10bit 零拷贝偏蓝、
+#   拷贝路径 imgutils.c 断言/段错误（主仓 rev 4~9 的 10bit 蓝屏即此补丁所致，rev 10 撤销）。
+#   撤销后 10bit 零拷贝导出帧与软解逐字节一致（49.7MB PNG 0 差异），故保持上游原样。
+#   注意：结论是在 RK3588 vendor 6.1 + MPP ca9b2db9 上实测的，换 SoC/内核需重验。
 ./configure \
   --prefix="$PREFIX" \
   --enable-shared --disable-static --enable-rpath \
@@ -1697,7 +1681,7 @@ case "${PIXFMT:-}" in p010|p012|nv15|nv20|*p10*|*10le*|*10be*|*12le*|*12be*) IS1
 dlog "片源: ${SRC:-未识别} ${W}x${H} ${SRCFPS}m/1000fps ${PIXFMT:-?} → $TIER 高帧率=$HIGHFPS 10bit=$IS10"
 
 # ---------- 3. 决策 ----------
-HW="${MPV_HWDEC:-rkmpp-copy}"   # copy 模式兼容性最好；GPU 就绪可 rkmpp 零拷贝
+HW="${MPV_HWDEC:-rkmpp-copy}"   # 无 GPU 兜底用 copy；GPU 就绪的分支下面都会覆盖成 rkmpp 零拷贝
 VO_ARGS=""; VFS=""; ZC_TRIAL=no   # ZC_TRIAL：tty 上"先试零拷贝、失败退回 copy"
 # gpu-next 需 libplacebo；探针若发现本 mpv 没编进去，退回老 vo=gpu（板间版本差异）
 VON=gpu; [ "${VO_GN:-no}" = yes ] && VON=gpu-next
@@ -1727,10 +1711,11 @@ case "$SESSION" in
       # 零拷贝（rkmpp→drm_prime→GBM）在 tty 上没有实测数字，所以"先试、几秒内非零退出
       # 就退回 copy 重放"，而不是把一个没验证过的档位直接写进开机配置。
       VO_ARGS="--vo=drm$DRM_MODE"
-      # 10bit 例外：桌面实测零拷贝比 copy 慢 3 倍（mesa 对 nv15/nv20 的 modifier 支持不全，
-      # 导入即退化成逐帧 CPU 转换），tty 没有理由更好 → 直接 copy，交给下面的 RGA 转 8bit
-      # MPV_ZC_TRIAL=0 同理：既然不打算试，就不该把没验证过的 rkmpp 当默认值发出去
-      if [ -z "${MPV_HWDEC:-}" ] && [ "$IS10" != yes ] && [ "${MPV_ZC_TRIAL:-1}" = 1 ]; then
+      # 【2026-12-30 更正】此处原按"10bit 桌面实测零拷贝慢 3 倍"把 10bit 排除在试错外，
+      # 该实测做在带错误 pitch 补丁的 ffmpeg 上，已随补丁撤销失效。CM3588 复核：
+      # 10bit 零拷贝正常。RK3576 无板上数字，故 8bit/10bit 一视同仁走"先试后退"。
+      # MPV_ZC_TRIAL=0：不想试就不发未验证档位，直接用 copy。
+      if [ -z "${MPV_HWDEC:-}" ] && [ "${MPV_ZC_TRIAL:-1}" = 1 ]; then
         HW=rkmpp; ZC_TRIAL=yes
       fi
       dlog "tty+GPU(${GPU_TAG:-未知})：vo=drm GLES 直出；10bit=$IS10 零拷贝试错=$ZC_TRIAL"
@@ -1766,14 +1751,13 @@ case "$SESSION" in
     ;;
 esac
 
-# 位深分叉（RK3576 + Panfrost + GNOME Wayland 实测）：10bit 帧走 dmabuf 零拷贝是负收益
-#   HEVC 4K60-10bit：零拷贝 0.18x（45s 没跑完 8s，近乎卡死）vs copy 0.33x
-#   VP9  4K60-10bit：零拷贝 0.18x vs copy 0.58x；而 8bit 相反（0.74 vs 0.46）
-# 原因是 mesa 侧对 nv15/nv20 的 modifier 支持不全，导入即退化成逐帧 CPU 转换。
-# 故：桌面会话里的 10bit 片一律 copy；tty 直出交给下面的 AFBC+RGA 硬件转换路径。
-if [ "$GPU" = yes ] && [ "$SESSION" != tty ] && [ "$IS10" = yes ] && [ -z "${MPV_HWDEC:-}" ]; then
-  HW=rkmpp-copy; dlog "10bit + 桌面会话：用 rkmpp-copy（零拷贝实测慢 3 倍）"
-fi
+# 【2026-12-30 撤销 10bit→copy 位深分叉】此处原有一段"桌面会话 + 10bit 强制 rkmpp-copy"，
+#   依据是 RK3576 板测"零拷贝 0.18x 近乎卡死 vs copy 0.33x/0.58x"。该测量是在
+#   打包了错误 pitch 补丁的 ffmpeg 上做的（hor_stride 被多乘 2 → 零拷贝导出帧
+#   offset/modifier 全错，mesa 导入退化/失败），补丁撤销后复核即失效。
+#   CM3588 复测：10bit 零拷贝渲染正常且导出帧与软解逐字节一致，8bit/10bit 口径统一
+#   走桌面零拷贝（GPU+GBM 分支已设 HW=rkmpp）。若 RK3576 板上仍见 10bit 零拷贝异常，
+#   用 MPV_HWDEC=rkmpp-copy 单片覆盖，勿先改回全局分叉。
 
 # AFBC + RGA（上游 Rendering 文档）：10bit 帧由 RGA 硬件转成 8bit，让无 GPU 的 KMS 直出
 # 能消费 nv15/nv20（不转换就是 "No such pixel type" 或 CPU 逐帧转，实测 0.4x 卡死）。
@@ -2057,6 +2041,13 @@ tmp=$(mktemp)
   echo "# 生成时间: $NOW  触发: $REASON  档位: $PROFILE"
   echo "# 自定义请写 $LOCAL_CONF：本文件的用户段在档位之前原样附加，避免落进 [profile] 里"
   echo "hwdec=$HW_LINE"
+  # AV1 强制走 ffmpeg 原生解码器：本脚本编 ffmpeg 开了 --enable-libdav1d，dav1d 的解码
+  # 优先级高于原生 av1，但 dav1d 不支持 rkmpp hwaccel，命中后逐帧报
+  # "Your platform doesn't support hardware accelerated AV1 decoding → Failed to get
+  # pixel format"、AV1 完全无法硬解（2026-12-30 CM3588 实测，主仓 rev 11 同因修复）。
+  # vd=av1 精确选中原生解码器后 rkmpp 硬解恢复。代价：AV1 软解回退时比 dav1d 慢，
+  # 4K AV1 软解本就不可用，可接受。
+  echo "vd=av1"
   echo "$VO_LINE"
   [ -n "$AO_LINE" ] && echo "$AO_LINE"
   printf '%s\n' "$EXTRA_LINES" | grep -v '^$' || true
