@@ -1577,7 +1577,7 @@ cat <<MSG
   mpv <片源>           # 走开机调优生成的默认配置
 芯片解码能力（板上实测）：
   RK3576 无 AV1 硬解——AV1 一律回落 dav1d 软解（4K60 约 0.9x，8K 不可用）；AV1 硬解需 RK3588。
-  10bit 片在桌面会话里 copy 比 dmabuf 零拷贝快 3 倍（0.58x vs 0.18x），mpv-auto 已按位深分叉。
+  10bit 片桌面会话默认走 rkmpp 零拷贝（早期"copy 快 3 倍"是带错误 pitch 补丁的 ffmpeg 实测所致，补丁撤销后 CM3588 复核零拷贝正常，不再按位深强制 copy）。
   桌面合成器持有 DRM master：vo=drm/displayvk 直出只在无桌面（server/掌机/kiosk）时可用。
 上游口径的手动档（https://github.com/nyanmisaka/ffmpeg-rockchip/wiki/Rendering#mpv）：
   零拷贝直出(需 GPU) : mpv-auto <片源>          # tty 用 vo=drm(GLES)，桌面用会话上下文；
