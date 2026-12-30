@@ -15,6 +15,11 @@ on:
   push:
     tags: ['v*']
 
+# softprops/action-gh-release 更新 Release 需要写权限；缺此块时 token 默认只读，
+# 发布步报 "Resource not accessible by integration"（与 build.yml 同款声明，勿漏）。
+permissions:
+  contents: write
+
 jobs:
   build:
     # 托管 arm64 原生运行器：公共仓库免费（4 vCPU/16G），私有仓库免费额度内可用（2 vCPU/8G）
