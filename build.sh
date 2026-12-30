@@ -263,7 +263,7 @@ FFHASH="$(git -C ffmpeg rev-parse --short HEAD)"
 # 9 = 删 unpack 原样 av_frame_copy（实测仍 2/3 段错误：pitch 已错翻倍，按 7680 行拷越界）。
 # 10 = 撤销 pitch<<=1（dmabuf dump 证实 MPP 10bit 输出即标准 NV15 15bpp 位流，
 #      hor_stride 原生为行字节）+ 真 15bpp→P010 高位对齐解包（样本 <<6）。
-REV="${PKG_REV:-10}"
+REV="${PKG_REV:-11}"
 echo "${FFDATE}-${REV}" > /VERSION
 echo "ffmpeg 上游提交: $FFHASH ($FFDATE) → 包版本 $(cat /VERSION)"
 
@@ -416,9 +416,12 @@ cd mpv
 # （x11/xscrnsaver/xext/xpresent/xrandr），缺一个就静默关掉整个 X11 后端；
 # 提前在 Dockerfile 装了 libxpresent-dev，这里再次强制，避免又退回「只有 wayland」。
 # pulse=enabled：只编 ALSA 时 PipeWire/PulseAudio 桌面上没声（pipewire 走 pipewire-pulse 即可）。
+# --sysconfdir=/etc：meson 在 prefix=/usr/local 下默认 sysconfdir=/usr/local/etc，
+# 而 conffile 装的是 /etc/mpv/mpv.conf——不钉死的话系统配置永远不会被读取
+# （2026-12-30 CM3588 实测：AV1 修复项 vd=av1 写进 /etc/mpv 后仍走 dav1d 报错）。
 PKG_CONFIG_PATH="$FFMPEG_LIBDIR/pkgconfig:$PREFIX/lib/pkgconfig" \
 meson setup build \
-  --prefix="$PREFIX" --libdir=lib --buildtype=release \
+  --prefix="$PREFIX" --libdir=lib --sysconfdir=/etc --buildtype=release \
   -Dcplayer=true -Dlibmpv=false -Dwayland=enabled -Ddrm=enabled -Dx11=enabled \
   -Dpulse=enabled \
   -Dc_link_args="-Wl,-rpath,$FFMPEG_LIBDIR -Wl,-rpath,$PREFIX/lib"
