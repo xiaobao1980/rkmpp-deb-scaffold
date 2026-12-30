@@ -263,7 +263,7 @@ FFHASH="$(git -C ffmpeg rev-parse --short HEAD)"
 # 9 = 删 unpack 原样 av_frame_copy（实测仍 2/3 段错误：pitch 已错翻倍，按 7680 行拷越界）。
 # 10 = 撤销 pitch<<=1（dmabuf dump 证实 MPP 10bit 输出即标准 NV15 15bpp 位流，
 #      hor_stride 原生为行字节）+ 真 15bpp→P010 高位对齐解包（样本 <<6）。
-REV="${PKG_REV:-11}"
+REV="${PKG_REV:-12}"
 echo "${FFDATE}-${REV}" > /VERSION
 echo "ffmpeg 上游提交: $FFHASH ($FFDATE) → 包版本 $(cat /VERSION)"
 
