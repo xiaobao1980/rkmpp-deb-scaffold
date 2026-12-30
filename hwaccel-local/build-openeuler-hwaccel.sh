@@ -22,7 +22,7 @@
 #
 # 设计原则：
 #   * glibc 就低不就高——在 openEuler(glibc 2.38) 构建，新 glibc 目标可直接跑（反向不行）
-#   * 版本按上游锁定：ffmpeg 8.1 分支 + mpv 0.41 + libplacebo 6.338.2
+#   * 版本按上游锁定：ffmpeg 9.1 分支（对齐主仓 openeuler-rockchip-builds，Lavc63）+ mpv 0.41 + libplacebo 6.338.2
 #     （mpv≥0.37 起 libplacebo 是硬依赖，vo=gpu-next 需要它；0.36/ffmpeg6.1 是死路）
 #   * 组件双写：先装进真实 /usr/local（后续组件的 pkg-config/头文件自然可见，
 #     CI 干净容器同样成立），再用 DESTDIR 同步一份到 staging 作为打包内容
@@ -230,7 +230,9 @@ MPP_BRANCH="jellyfin-mpp"          # 分支（非 tag）；ffmpeg 要求 rockchi
 RGA_REPO="https://github.com/nyanmisaka/rk-mirrors.git"
 RGA_BRANCH="jellyfin-rga"          # 分支（非 tag）；meson 构建，产出 librga.pc
 FF_REPO="https://github.com/nyanmisaka/ffmpeg-rockchip.git"
-FF_BRANCH="8.1"                    # 上游 rkmpp/rkrga 全支持；master 已是 ffmpeg 9.1(lavc 63)，切换前先看 GATE
+FF_BRANCH="9.1"                    # 对齐主仓 openeuler-rockchip-builds(FFMPEG_TAG=9.1，Lavc63)；9.1 现 HEAD=master=9f4b3ed，rkmpp/rkrga 全支持
+# 锁定到该具体 commit（浅克隆分支树含它时 checkout，不联网；分支头若已前进则退用实际 HEAD，VERIFY.txt 记录 $FF_REV 可追溯）
+FFMPEG_PIN="9f4b3ed30399f2fb84579c4597482940638e0442"
 MPV_REPO="https://github.com/mpv-player/mpv.git"
 MPV_TAG="v0.41.0"                  # meson>=1.3.0；libplacebo>=6.338.2 为硬依赖
 # mpv 的 rkmpp hwdec 补丁（boogie/nyanmisaka 三段式 format-patch，上游 mpv 未合并）。
@@ -593,8 +595,14 @@ log "  libplacebo $(pkg-config --modversion libplacebo)"
 log "Step 8/11 编译 ffmpeg-rockchip ($FF_BRANCH)"
 cd "$WORK"
 fetch_src ffmpeg-rockchip ffmpeg-rockchip.tar.gz "$FF_BRANCH" "$FF_REPO"
+# 锁到主仓同源的 9.1 具体 commit：浅克隆的分支树若已含该对象就 checkout（不联网、可复现）；
+# 不含（分支头前进 / 走镜像 tar 无 .git）则保留 fetch 到的实际树，$FF_REV 与 VERIFY.txt 如实记录
+if git -C "$WORK/ffmpeg-rockchip" rev-parse -q --verify "$FFMPEG_PIN^{commit}" >/dev/null 2>&1; then
+  git -C "$WORK/ffmpeg-rockchip" checkout -q "$FFMPEG_PIN" 2>/dev/null || log "  注意：切 ffmpeg pin 失败，以分支 HEAD 为准"
+fi
 cd ffmpeg-rockchip
-# 10bit pitch 补丁（上游 8.1/9.0 均未修，2026-12 实测确认）：MPP 的 hor_stride 对
+# 10bit pitch 补丁（上游 8.1/9.0/9.1 均未修，2026-12 实测确认；已实克隆 9.1 dry-run 验过可打上、
+#   且落在 rkmpp_export_frame 的线性(非 AFBC)分支）：MPP 的 hor_stride 对
 # NV15/NV20 是像素数，DRM 描述符 pitch 要求字节数，漏乘 2 会让 planes[1].offset 与
 # linesize 全错位——10bit 零拷贝偏蓝、拷回在 imgutils.c 断言失败。
 # 内嵌而非引 patches/ 文件：本脚本按惯例要能单拷到构建机跑。
