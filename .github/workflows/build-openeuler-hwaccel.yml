@@ -71,3 +71,4 @@ jobs:
             /opt/rk-local-out/rk-hwaccel-local-*.tar.gz
             /opt/rk-local-out/rk-hwaccel-local-*.tar.gz.sha256
             /opt/rk-local-out/install.sh
+            /opt/rk-local-out/VERIFY.txt
