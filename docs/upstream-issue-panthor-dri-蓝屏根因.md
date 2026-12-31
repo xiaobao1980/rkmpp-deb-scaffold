@@ -51,18 +51,71 @@ vendor 6.1.172-vendor-rk35xx 内核下，把 dtb 的 `gpu@fb000000` compatible �
 `Asynchronous SError Interrupt` 内核 panic（串口取证两次复现，CPU stuck in readl）。
 RK3588 桌面路线只能走 panthor，镜像侧应保证 panthor 用户态完整。
 
-## 对 openeuler-rockchip-builds 的建议
+## 对 openeuler-rockchip-builds 的建议：panthor 用户态三段门禁
 
-1. **verify-image.sh 增加门禁**：RK3588（FAMILY=rk3588*）镜像收尾时断言
-   `/usr/local/lib64/dri/panthor_dri.so` 存在且 `readlink` 指向的实体文件真实
-   含 panthor（`strings | grep __driDriverGetExtensions_panthor`），并跑
-   `eglinfo -B | grep 'driver name: panthor'`。当前 integrate-mesa.sh 的注释
-   已经写明 24.2+/25.0.7 会同时装出 panthor_dri.so，但产物没有校验，静默回落
-   swrast 极难排查——本次蓝屏排查耗时主要就花在这里。
-2. **integrate-mesa.sh 的 MESA_TAG 下限**：RK3588 家族强制 ≥ mesa-24.2
-   （24.1 只有 pan_csf 原型，24.2 起 dril 才把 panthor_dri.so 装进 dri 目录），
-   低于则 die，避免装出"有链接没实体"或"有实体没链接"的半残态。
-3. 桌面镜像的 UKUI 开机 ukui-kwin_x11 core-dump 是独立问题，另开 issue 跟踪。
+核心原则：**"有链接没实体"和"静默回落软件渲染"必须在构建/收尾阶段 fail 出声**。
+本次蓝屏排查耗时几乎全部花在"loader 找不到入口时不报任何错"上。
+
+### 1. integrate-mesa.sh：MESA_TAG 下限硬门禁（构建期）
+
+RK3588（CSF GPU）家族强制 Mesa ≥ 24.2：24.1 只有 pan_csf 原型，
+24.2 起 `targets/dril` 才对 panfrost 同时产出 panfrost+panthor 两个 DRI 名、
+并把 `panthor_dri.so` 装进 dri 目录。低于下限直接 die，不装半残态：
+
+```sh
+case "$FAMILY" in
+  rk3588*)
+    # 取 MESA_TAG 里的 x.y（形如 mesa-25.0.7 / 24.2.8-rc1）
+    MVER=$(printf '%s\n' "$MESA_TAG" | sed 's/^mesa-//; s/-.*//')
+    awk -v v="$MVER" 'BEGIN{split(v,a,".");
+      exit !(a[1]>24 || (a[1]==24 && a[2]>=2)) }' \
+      || die "RK3588 需 Mesa>=24.2（panthor UMD 入口），当前 $MVER"
+    ;;
+esac
+```
+
+### 2. verify-image.sh：静态门禁（产物收尾）
+
+三层递进断言，任一层失败即镜像不合格：
+
+```sh
+check_panthor_umd() {
+  local dri=/usr/local/lib64/dri real
+  # ① DRI 入口链接存在（dril 大驱动模式下是 14 字节符号链接，指向 libdril_dri.so）
+  [ -e "$dri/panthor_dri.so" ] \
+    || die "缺 $dri/panthor_dri.so —— loader 按驱动名查找失败会静默回落 swrast"
+  # ② 实体文件真实含 panthor 入口符号（防"有链接没实体"的跨版本错链）
+  real=$(readlink -f "$dri/panthor_dri.so") \
+    || die "panthor_dri.so 是悬空链接"
+  strings -a "$real" | grep -q '__driDriverGetExtensions_panthor' \
+    || die "$real 不含 panthor UMD（Mesa<24.2 无 CSF 前端，或链接指错文件）"
+}
+```
+
+注意 ② 是本次事故的关键教训：旧镜像 `*_dri.so` 全是指向 `libdril_dri.so`
+的"看起来正常"的链接，但实体不含 panthor——只看链接存在与否会漏判。
+
+### 3. verify-image.sh：运行时门禁（有 DRM 访问的会话内）
+
+静态断言挡不住"链接、实体都对但 KMD/dtb 配置错"的情况，最后跑一次真实 EGL：
+
+```sh
+# panthor KMD 已绑 renderD130 的前提下（openEuler udev 默认组 render）
+su - "$DEFAULT_USER" -c 'eglinfo -B' | grep -q 'driver name: panthor' \
+  || die "运行时 EGL 未走 panthor（回落 swrast/kms_swrast）"
+```
+
+`eglinfo -B` 三段（OpenGL/OpenGL ES/Vulkan）里 OpenGL/ES 的 driver name
+都应为 panthor；出现 `swrast` 即不合格。无显示器环境 eglinfo 用 surfaceless
+即可，不需要接屏。
+
+### 4. 附带建议
+
+- 门禁失败输出里附上 `strings -a "$real" | grep -c __driDriverGetExtensions_`
+  的驱动清单，方便一眼看出实体里到底编进了哪些 DRI 名；
+- panfrost 路线在 vendor 6.1.172-vendor-rk35xx 上不可行（见上文串口取证），
+  镜像构建里任何"回退 panfrost"的配置项应移除或标注仅限 mainline 内核；
+- 桌面镜像的 UKUI 开机 ukui-kwin_x11 core-dump 是独立问题，见另一 issue。
 
 ## 复现步骤（修复前镜像）
 
