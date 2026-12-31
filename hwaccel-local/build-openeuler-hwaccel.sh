@@ -883,14 +883,20 @@ if [ "$GL_BUILT" = 1 ]; then
     GL_NOTE="（未附带：mesa 的 DRI 前端未产出 libgallium）"
   else
     mkdir -p "$DRI_DIR"
-    for n in panfrost swrast kms_swrast; do
+    # panthor 必须在名单里：RK3588 的 Mali-G610 走 CSF，panthor KMD 绑定的
+    # renderD 上报的驱动名是 "panthor"，loader 按 "panthor_dri.so" 找文件——
+    # 缺这一个链接，GL 静默回落软 raster，10bit NV15 dmabuf 导入失败直接蓝屏
+    # （CM3588-NAS 实测，补一条 ln 后 eglinfo -B 报 EGL driver name: panthor）。
+    # Mesa ≥24.2 的 libgallium 本就编入 panthor（dril 目标 panfrost+panthor 同装），
+    # 这里只是把 24.2 布局下没落盘的驱动名链接补上。
+    for n in panfrost panthor swrast kms_swrast; do
       if [ -e "$DRI_DIR/${n}_dri.so" ]; then continue; fi   # 上游哪天自己建了就跳过
       ln -sfn "../$(basename "$GALLIUM")" "$DRI_DIR/${n}_dri.so" 2>/dev/null \
         || ln -f "$GALLIUM" "$DRI_DIR/${n}_dri.so" \
         || log "  [降级] 建不出 ${n}_dri.so"
     done
     # 建完回读：断链 dlopen 只会静默回落成软 raster，比缺文件难查得多
-    for n in panfrost swrast kms_swrast; do
+    for n in panfrost panthor swrast kms_swrast; do
       if [ ! -e "$DRI_DIR/${n}_dri.so" ]; then
         log "  [降级] ${n}_dri.so 指不到实体文件（相对软链目标丢了？）"
       fi
