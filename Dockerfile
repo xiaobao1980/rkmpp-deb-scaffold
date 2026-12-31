@@ -66,7 +66,7 @@ ARG WLP_TAG=1.44
 # 9 = 删 unpack 走原样 av_frame_copy（实测仍 2/3 段错误：pitch 已错翻倍，按 7680 行拷越界）。
 # 10 = 撤销 pitch<<=1（dmabuf dump 证实 MPP 10bit 输出即标准 NV15 15bpp 位流，
 #      hor_stride 原生为行字节 4864）+ 真 15bpp→P010 高位对齐解包；pitch 补丁默认停用。
-ARG PKG_REV=12
+ARG PKG_REV=14
 
 # 源地址也做成 build-arg：国内构建或镜像失效时不用改 Dockerfile / build.sh，
 # 直接 --build-arg RGA_URL=... 换源即可（rga 的 GitHub 仓库已 404，只能走 gitee）。
