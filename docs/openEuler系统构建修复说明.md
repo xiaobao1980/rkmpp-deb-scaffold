@@ -1,0 +1,257 @@
+# openEuler 24.03 LTS SP4（RK3588）系统构建修复说明
+
+> 实测板卡：FriendlyElec CM3588-NAS（RK3588，Mali-G610 MC4，CSF 架构）
+> 内核：linux-rockchip 6.1.172-vendor-rk35xx，panthor KMD 绑定 renderD130
+> 桌面：UKUI（X11 + lightdm）
+> 播放栈：rkmpp-deb-scaffold v2026.10.25-14（openEuler tar.gz 直发路线）
+> 验证窗口：2026-12-29 ~ 2027-01-01
+> 关联 issue：openeuler-rockchip-builds#1（蓝屏根因+门禁）、#2（UKUI 崩溃风暴）、
+> rkmpp-deb-scaffold#2（tune 探针误判）
+
+---
+
+## 0. 问题总览
+
+| # | 问题 | 层 | 状态 | 修复位置 |
+|---|------|----|------|----------|
+| 1 | 10bit 零拷贝播放整幅偏蓝/全黑 | GL 用户态 | **已修** | 镜像 Mesa 25.0.7 注入 + scaffold glfallback 补 panthor 建链 |
+| 2 | 静默回落软件渲染无人知晓 | 构建门禁 | **待镜像侧落实** | verify-image.sh 三段门禁（§3） |
+| 3 | AV1 零拷贝"起播即整机死机" | 误判 | **已排除** | 系问题 1 的连带症状，GL 修好后 AV1 满速正常 |
+| 4 | ffmpeg 10bit NV15 pitch 错位花屏 | 解码输出 | **已修** | rev 10 撤销 `<<=1` 错误补丁，原生 pitch=4864 字节 |
+| 5 | AV1 走不了 rkmpp 硬解 | 解码器抢占 | **已修** | mpv.conf `vd=av1` 绕开编入的 libdav1d |
+| 6 | `vo=gpu-next` 渲染帧失败 | Mesa/libplacebo | **已规避** | 默认钉 `vo=gpu`；根因在 Mesa 24.2/25.0，27 已修 |
+| 7 | UKUI 开机崩溃风暴（黑屏只剩鼠标） | 桌面组件 | **未修** | 独立问题，issue#2 跟踪 |
+| 8 | tune 探针把桌面机误判成 tty 档 | scaffold 探针 | **待修** | issue#2（scaffold）已提 has_desktop() 方案 |
+| 9 | panfrost 路线在 vendor 内核 panic | 内核/GPU | **已封死** | 只能走 panthor，勿改 dtb compatible |
+
+---
+
+## 1. 蓝屏根因链（三层，逐层排除定位）
+
+### 1.1 第一层：GL 用户态静默软件渲染（真正的根因）
+
+现象：mpv `--hwdec=rkmpp` 播 10bit 片源（HEVC-10/VP9-10/AV1-10，4K HDR），
+解码确认走硬（`hwdec-current=rkmpp`、帧率满速），但画面整幅偏蓝或全黑；
+8bit（NV12）完全正常。
+
+链条：
+
+1. openEuler 系统 mesa 24.0.3 的 `src/gallium` 没有 CSF 前端
+   （`pan_csf.c` 是 mesa-24.1 才引入的），装不出 panthor UMD；
+2. 板端 `/usr/local/lib64/dri/*_dri.so` 全是指向 `libdril_dri.so` 的
+   14 字节符号链接，当时链接指向的实体不含 panthor 代码；
+3. Mesa loader 按驱动名找 `panthor_dri.so` 失败后**静默回落 swrast**，
+   无任何报错日志；
+4. 软件 GL 撑不住 4K NV15 三平面 dmabuf 导入（`glImageFromDmaBufs` 失败），
+   mpv 每帧渲染出错 → 蓝/黑屏。8bit NV12 单亮度面软件路径能凑合，
+   所以"看起来只有 10bit 有问题"。
+
+关键教训：**"链接存在但实体缺码"是最阴险的半残态**——目录列表完全正常，
+只有 `strings 实体 | grep __driDriverGetExtensions_panthor` 能戳穿。
+
+### 1.2 第二层：scaffold glfallback 缺同一条链接（已修）
+
+glfallback 自带的 Mesa 24.2.8 `libgallium-24.2.8.so` 实际编入了 panthor
+（24.2 起 `targets/dril` 对 panfrost 同时产出 panfrost+panthor 两个 DRI 名），
+但补链名单只有 `panfrost swrast kms_swrast`，漏了 `panthor`。
+
+板上手工补一条链接立即恢复：
+
+```sh
+ln -sf ../libgallium-24.2.8.so \
+  /usr/local/share/rk-hwaccel/glfallback/lib/dri/panthor_dri.so
+eglinfo -B   # → EGL driver name: panthor ×3
+```
+
+scaffold 侧已把 panthor 加进建链与回读校验名单
+（build-openeuler-hwaccel.sh「驱动名就位」步骤，提交 5d2b201，
+随 v2026.10.25-14 发布）。
+
+### 1.3 第三层：AV1"整机死机"是连带症状（已排除）
+
+GL 修复前 AV1 零拷贝两次挂死整机（无 panic 输出）；panthor 入口修好后，
+AV1 零拷贝 12s / 33s 两轮受控测试（串口盯守）全部通过、满速、截图无偏色，
+仅 dmesg 一次 `mpp_rkvdec2 ... resetting for err 0x23` 自愈复位。
+**不是 MPP/VPU 死穴**。旧 Debian 基线板（同内核 6.1.172-vendor，Mesa 27）
+AV1 一直满速正常，交叉印证。
+
+---
+
+## 2. 其余已修项详解
+
+### 2.1 ffmpeg 10bit NV15 pitch（rev 10 撤销错误补丁）
+
+MPP 对 NV15 返回的 `hor_stride=4864` 已是**行字节数**（4800 数据 + 64 padding），
+rev 4~9 的补丁把它 `<<=1` 当成像素→字节换算，反而翻倍成 9728，是当时段错误的真凶。
+rev 10 撤销补丁、恢复原生 pitch，NV15 拷贝协商真正可用。
+上游若自行修复 pitch 换算，门禁会 fail 出声——届时删补丁并升 PKG_REV，切勿叠加。
+
+### 2.2 libdav1d 抢占导致 AV1 不硬解
+
+ffmpeg-rockchip 编入 libdav1d 后其 AV1 解码器优先级高于原生 av1 解码器，
+但 libdav1d 不支持 rkmpp hwaccel，命中报
+"Your platform doesn't support hardware accelerated AV1 decoding" 逐帧报错。
+解法：mpv 配置 `vd=av1` 白名单强制原生解码器，让 rkmpp hwaccel 协商生效。
+
+### 2.3 vo=gpu-next 在 Mesa 24.2/25.0 上渲染失败
+
+`[vo/gpu-next/libplacebo] Failed mapping iformat 32857 to any equivalent pl_fmt`
+（32857 = 0x8059 = GL_LUMINANCE16）——gallium 兼容上下文把 R16 单通道面报成
+legacy luminance 内部格式，libplacebo 拒绝映射 → "Failed rendering frame!"。
+`vo=gpu`（旧渲染器）正常。Mesa 27 已修。**镜像默认 mpv 配置应钉 `vo=gpu`**，
+升级 Mesa ≥27 后才可放开 gpu-next。
+
+### 2.4 完整可用的 mpv 配置（openEuler + UKUI/X11 实测）
+
+```ini
+hwdec=rkmpp
+hwdec-codecs=h264,hevc,vp9,av1
+vo=gpu
+gpu-context=x11egl
+profile=fast
+vd=av1
+```
+
+四条 4K 片源（H.264 / HEVC-10 / VP9-10 / AV1-10）在此配置下
+`hwdec-current=rkmpp` 全绿、截图目检色彩正常。
+
+---
+
+## 3. 镜像侧待落实：panthor 三段门禁（核心交付）
+
+原则：**"有链接没实体"和"静默回落软件渲染"必须在构建/收尾阶段 fail 出声。**
+
+### 3.1 构建期：MESA_TAG 下限硬门禁（integrate-mesa.sh）
+
+RK3588（CSF GPU）家族强制 Mesa ≥ 24.2：24.1 只有 pan_csf 原型，
+24.2 起 dril 才把 `panthor_dri.so` 装进 dri 目录：
+
+```sh
+case "$FAMILY" in
+  rk3588*)
+    MVER=$(printf '%s\n' "$MESA_TAG" | sed 's/^mesa-//; s/-.*//')
+    awk -v v="$MVER" 'BEGIN{split(v,a,".");
+      exit !(a[1]>24 || (a[1]==24 && a[2]>=2)) }' \
+      || die "RK3588 需 Mesa>=24.2（panthor UMD 入口），当前 $MVER"
+    ;;
+esac
+```
+
+### 3.2 收尾静态门禁（verify-image.sh）
+
+```sh
+check_panthor_umd() {
+  local dri=/usr/local/lib64/dri real
+  # ① DRI 入口链接存在（dril 大驱动模式下是指向 libdril_dri.so 的符号链接）
+  [ -e "$dri/panthor_dri.so" ] \
+    || die "缺 $dri/panthor_dri.so —— loader 找不到入口会静默回落 swrast"
+  # ② 实体文件真实含 panthor 入口符号（防"有链接没实体"的跨版本错链）
+  real=$(readlink -f "$dri/panthor_dri.so") \
+    || die "panthor_dri.so 是悬空链接"
+  strings -a "$real" | grep -q '__driDriverGetExtensions_panthor' \
+    || die "$real 不含 panthor UMD（Mesa<24.2 无 CSF 前端，或链接指错文件）"
+}
+```
+
+### 3.3 收尾运行时门禁
+
+静态断言挡不住"链接、实体都对但 KMD/dtb 配置错"，最后跑一次真实 EGL：
+
+```sh
+# panthor KMD 已绑 renderD130 的前提下（openEuler udev 默认组 render）
+su - "$DEFAULT_USER" -c 'eglinfo -B' | grep -q 'driver name: panthor' \
+  || die "运行时 EGL 未走 panthor（回落 swrast/kms_swrast）"
+```
+
+`eglinfo -B` 的 OpenGL / OpenGL ES 段 driver name 都应为 panthor，
+出现 swrast 即不合格。无显示器环境 eglinfo 走 surfaceless 即可，不需要接屏。
+
+### 3.4 附带建议
+
+- 门禁失败时打印 `strings -a "$real" | grep -c __driDriverGetExtensions_`
+  的驱动清单，一眼看出实体编进了哪些 DRI 名；
+- panfrost 回退项在 vendor 内核上应移除或标注仅限 mainline（见 §4）；
+- 桌面镜像收尾加 UKUI 自检：lightdm 起后 60s 内 `pgrep ukui-kwin_x11`
+  必须存活，否则串口打 coredumpctl 摘要——"黑屏只剩鼠标"对用户零信息量。
+
+---
+
+## 4. panfrost 路线不可行的取证（勿再尝试）
+
+vendor 6.1.172-vendor-rk35xx 内核下，把 dtb 的 `gpu@fb000000` compatible 改成
+`arm,mali-valhall-jm` 并规范化 opp-table 后，panfrost 首次 GPU MMIO 访问即触发
+`Asynchronous SError Interrupt` 内核 panic（串口取证两次复现，CPU stuck in readl）。
+RK3588 的 Mali-G610 是 CSF 架构，JM 驱动路线在此内核上走不通，桌面只能 panthor。
+
+---
+
+## 5. 未决问题
+
+### 5.1 UKUI 开机崩溃风暴（issue：openeuler-rockchip-builds#2）
+
+lightdm 18:45:36 启动后 5 秒内连环 SIGSEGV：ukui-kwin_x11（1.0.5-8.oe2403sp4）、
+ukui-panel（3.1.0-14）、ukui-search、ukui-flash-disk、
+ukui-volume-control-applet-qt，各崩 3+ 次、systemd 拉起→再崩。
+与 GPU 用户态修复状态无关（软件渲染态/硬件渲染态均复现）。
+疑点：kwin 4.x 系老代码在 aarch64+Qt 组合的初始化崩溃；或
+ukui-session-manager 拉起 D-Bus 服务未就绪时空指针。
+待办：装 ukui-*-debuginfo 收集带符号栈（板端无 gdb，本次未取）。
+
+### 5.2 tune 探针桌面误判（issue：rkmpp-deb-scaffold#2）
+
+`rk-hwaccel-tune.service` 用自身环境的 `DISPLAY/WAYLAND_DISPLAY` 判桌面，
+systemd 系统服务上下文里恒为空 → 桌面机被误判成无头 tty 档 → 落 `vo=drm` →
+mpv 与 X 抢 DRM master 挂死。修复方案（已随 issue 提交）：
+
+```sh
+has_desktop() {
+  systemctl is-active --quiet lightdm gdm sddm 2>/dev/null && return 0
+  ls /tmp/.X11-unix/X* >/dev/null 2>&1 && return 0
+  loginctl list-sessions --no-legend 2>/dev/null | grep -aqE 'x11|wayland' && return 0
+  return 1
+}
+```
+
+外加时序处理：tune.service `After=display-manager.service` + `Wants=`，
+或 DM unit 为 enabled（哪怕 inactive）即按"将要有桌面"处理并在 DM 起后重跑。
+
+### 5.3 跨版本 loader 混搭的运气成分
+
+当前镜像的兜底逻辑是"glfallback 缺链接时 loader 回落到镜像
+/usr/local/lib64/dri 的 Mesa 25.0.7"。24.2.8 loader + 25.0.7 驱动实测能工作，
+但这不是设计意图。v2026.10.25-14 起 glfallback 自带 panthor 链接，
+不再依赖镜像 Mesa 版本——**装机验证时以 -14 代 tar 为准**。
+
+---
+
+## 6. 复现与验收清单
+
+```sh
+# ① GL 后端（装机后第一优先级）
+eglinfo -B | grep 'driver name'          # 期望 panthor，出现 swrast 即不合格
+strings -a "$(readlink -f /usr/local/lib64/dri/panthor_dri.so)" \
+  | grep -c __driDriverGetExtensions_panthor   # 期望 >=1
+
+# ② 四条 4K 片源硬解 + 截图目检
+mpv --no-config --hwdec=rkmpp --vo=gpu --gpu-context=x11egl \
+    --profile=fast --start=15 <片源>
+# IPC: get_property hwdec-current → rkmpp；截图无偏蓝/偏黑
+
+# ③ tune 档位（桌面机）
+grep -r "vo=" /usr/local/etc/mpv /etc/mpv ~/.config/mpv 2>/dev/null
+# 桌面机最终生效档必须是 vo=gpu，vo=drm 即踩 §5.2
+
+# ④ 开机桌面存活
+pgrep -c ukui-kwin_x11                   # 期望 1；0 即踩 §5.1
+```
+
+---
+
+## 7. 时间线
+
+| 日期 | 事件 |
+|------|------|
+| 2026-12-29 | 五发行版 deb 矩阵代次发布；CM3588-NAS 装机摸底 |
+| 2026-12-30 | 10bit 蓝屏排查：panfrost 路线串口取证失败→锁定 panthor；镜像注入 Mesa 25.0.7；glfallback 手工补链验证；-13 tag 发布（openEuler Release 资产因缺 permissions 失败，后补） |
+| 2026-12-31 | UKUI 崩溃风暴 coredump 取证；tune 探针误判定位；三份 issue 发布；工作流补 permissions |
+| 2027-01-01 | 四片源全量复测通过（含 AV1 受控重试）；"重刷+装 -13 tar"模拟实验（摘链仍正常，靠镜像 Mesa 25.0.7 兜底）；PKG_REV 对齐 rev 14 发新代次；issue#1 补三段门禁细节 |
