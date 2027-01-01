@@ -3,7 +3,7 @@
 > 实测板卡：FriendlyElec CM3588-NAS（RK3588，Mali-G610 MC4，CSF 架构）
 > 内核：linux-rockchip 6.1.172-vendor-rk35xx，panthor KMD 绑定 renderD130
 > 桌面：UKUI（X11 + lightdm）
-> 播放栈：rkmpp-deb-scaffold v2026.10.25-18（openEuler tar.gz 直发路线；-15 变更 B、-16 变更 A、-18 闭包修复随包；-17 不含闭包，Release 已下线）；变更 C（tune 桌面档补算）板验通过，待随 -19 入包
+> 播放栈：rkmpp-deb-scaffold v2026.10.25-18（openEuler tar.gz 直发路线；-15 变更 B、-16 变更 A、-18 闭包修复随包；-17 不含闭包，Release 已下线）；变更 C（tune 桌面档补算）与变更 D（裸 mpv 直跑包装器）板验通过，待随 -19 入包
 > 验证窗口：2026-12-29 ~ 2027-01-01
 > 关联 issue：openeuler-rockchip-builds#1（蓝屏根因+门禁）、#2（UKUI 崩溃风暴）、
 > rkmpp-deb-scaffold#2（tune 探针误判）
@@ -26,6 +26,7 @@
 | 10 | 探针漏看 /usr/local，mpv 白背 bundle 兜底 mesa | scaffold 探针 | **已修**（v2026.10.25-16） | 候选补 /usr/local + megadrivers 符号判据（变更 A，§5.1） |
 | 11 | 桌面壁纸/图标不显示 | peony-qt-desktop | **未修**（上游缺陷） | 与崩溃/ LD / GL 后端无关，桌面视图自身不渲染（§5.1 第二层） |
 | 12 | tune 开机跑在 DM 前，桌面机首遍恒误判 tty 落 vo=drm | scaffold tune | **已修**（变更 C，随 -19 出） | late 单元 DM 起来后补算桌面档（§5.2） |
+| 13 | 不经 mpv-auto 裸跑 mpv 缺依赖闭包 rc=127 | scaffold 打包 | **已修**（变更 D，随 -19 出） | mpv 直跑包装器 + mpv.bin 真身，同口径局部注入（§5.2 末） |
 
 ---
 
@@ -281,11 +282,15 @@ has_desktop() {
 - 带 LD 的裸 mpv 按全局配置（vo=gpu-next + x11egl）6 秒播放 rc=0——§5.2 的
   "与 X 抢 DRM master 挂死"场景消除；kwin 存活正常。
 
-**新发现（未修，另立变更）**：板上系统无 pipewire（`ldconfig -p` 0 命中），
+**新发现（已随变更 D 修复）**：板上系统无 pipewire（`ldconfig -p` 0 命中），
 libpipewire 只随 glfallback 发布，而变更 B 后全局不再挂 LD——从桌面终端直接跑
-`mpv <片源>`（不经 mpv-auto）会 rc=127 起不来。属依赖闭包只在包装器注入的既有缺口，
-非变更 C 引入；候选修法是把 `/usr/local/bin/mpv` 改成"先 eval 探针注入再 exec 真身"
-的薄包装。
+`mpv <片源>`（不经 mpv-auto）曾 rc=127 起不来。**变更 D 修法**：staging 末端把
+ELF 真身挪为 `/usr/local/bin/mpv.bin`，原位放 bash 包装器——按 mpv-auto 同一口径
+eval 探针的 `GL_LIBDIR/GL_DRIDIR/GL_VKICD` 注入后 exec 真身；`RK_MPV_WRAPPED` 标记
+防重入（mpv-auto/探针已注入时直通，包装器自身跑探针前先置标记，探针回查 mpv 不递归）。
+只动 mpv 进程环境，全局依旧不碰（变更 B 口径）。
+板验（CM3588 热部署）：裸 `mpv --length=8`（无 LD、iot+X 环境）rc=0、双 rkvdec
+~16% 硬解实证；包装开销 0.8s/次；mpv-auto 回归 rc=0 且决策日志无二次探测。
 
 ### 5.3 跨版本 loader 混搭的运气成分
 

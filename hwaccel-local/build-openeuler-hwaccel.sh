@@ -16,6 +16,7 @@
 #         /usr/local/lib/systemd/system/rk-hwaccel-tune-late.service  桌面档补算（DM 之后，变更 C）
 #         /usr/local/share/rk-hwaccel/*.rules      热插拔触发 + mpp 设备权限补位
 #         /usr/local/bin/mpv-auto                  每次播放的会话×片源细化
+#         /usr/local/bin/mpv                       直跑包装器（变更 D）；真身 mpv.bin
 #       GL 兜底层（见 v2.3 变更）：
 #         /usr/local/share/rk-hwaccel/glfallback/    自带 mesa(libgbm/EGL/GLES/Vulkan+闭包)
 #           仅当系统自己给不出 GBM/EGL 时由探针判定、只经 mpv-auto 局部 export 挂载（变更 B 后不再写 profile.d）；
@@ -253,6 +254,14 @@
 #        b. 首遍遇"DM 已 enabled 但会话未起"时在日志明说"将由 late 单元补算"，
 #           不再让人对着 vo=drm 猜原因；无头服务器 DM=none，late 单元超时后照旧
 #           判 tty，结论与首遍一致、无副作用。
+#  30) 裸 mpv 直跑缺依赖闭包（【变更 D】，CM3588 变更 C 板验时发现）：本包 mpv 动态链
+#      libpipewire/libass 等，这些只随 glfallback 发布、系统 ld.so 里没有（openEuler
+#      桌面镜像实测 ldconfig 0 命中）；变更 B 撤掉全局 profile.d 注入后，不经 mpv-auto
+#      直跑 mpv（GUI"用 mpv 打开"、终端手敲）一律 rc=127。修法：staging 末尾把真身
+#      挪成 /usr/local/bin/mpv.bin，原位放薄包装器——先按 mpv-auto 同一口径 eval 探针
+#      的 GL_LIBDIR/GL_DRIDIR/GL_VKICD 注入再 exec 真身；RK_MPV_WRAPPED 标记防重入
+#      （mpv-auto/探针已注入时直接 exec，包装器自身在跑探针前也置标记，探针回查
+#      mpv 能力不会递归）。包装器不遮蔽任何系统库，全局环境依旧不碰（变更 B 口径）。
 #===============================================================================
 set -euo pipefail
 
@@ -1551,8 +1560,8 @@ fi
 # 不给就会把自家 libplacebo/libdav1d/librockchip_mpp 误报成系统缺库。
 GLF=/usr/local/share/rk-hwaccel/glfallback/lib
 BASE_LD="/usr/local/lib:/usr/local/lib64"
-MISS_SYS=$(LD_LIBRARY_PATH="$BASE_LD" ldd /usr/local/bin/mpv 2>/dev/null | awk '/not found/{print $1}' | sort -u)
-MISS=$(LD_LIBRARY_PATH="$BASE_LD:$GLF" ldd /usr/local/bin/mpv 2>/dev/null | awk '/not found/{print $1}' | sort -u)
+MISS_SYS=$(LD_LIBRARY_PATH="$BASE_LD" ldd /usr/local/bin/mpv.bin 2>/dev/null | awk '/not found/{print $1}' | sort -u)
+MISS=$(LD_LIBRARY_PATH="$BASE_LD:$GLF" ldd /usr/local/bin/mpv.bin 2>/dev/null | awk '/not found/{print $1}' | sort -u)
 OSID=$(. /etc/os-release 2>/dev/null && echo "${ID:-}")
 case "$OSID" in
   ubuntu|debian|deepin|raspbian) PM="apt-get install -y"
@@ -1619,7 +1628,7 @@ step "5/5 验证"
 # 同一台机器手工带上 $GLF 再查是 10 个解码器、3 个 rkrga 滤镜、20 项 hwdec、ldd 零缺件）。
 VLD="/usr/local/lib:/usr/local/lib64"
 [ -d "$GLF" ] && VLD="$VLD:$GLF"
-mpv_flags() { LD_LIBRARY_PATH="$VLD" /usr/local/bin/mpv --no-config "$@"; }
+mpv_flags() { LD_LIBRARY_PATH="$VLD" /usr/local/bin/mpv.bin --no-config "$@"; }
 ff_flags()  { LD_LIBRARY_PATH="$VLD" /usr/local/bin/ffmpeg -hide_banner "$@"; }
 # 注意：本段在 set -o pipefail 下执行，一律用 awk 收敛输出，不用 head（避免 SIGPIPE 141）
 echo "  发行版      : $(awk -F'"' '/^DISTRO_NAME=/{print $2}' "$ENV_SNAP" 2>/dev/null)"
@@ -1632,7 +1641,7 @@ echo "  mpv         : $(mpv_flags --hwdec=help 2>/dev/null | grep -c rkmpp) 项 
 echo "  GPU 依据    : 渲染节点 $(awk -F'"' '/^GPU_NODE=/{print $2}' "$ENV_SNAP") 驱动 $(awk -F'"' '/^GPU_DRV=/{print $2}' "$ENV_SNAP")（sysfs 绑定，mesa25 的 gallium-loader 让 DRI 文件 inode 判断不可信）"
 echo "  mpv 能力面  : $(awk -F'"' '/^VO_DRM=/{printf "tty直出vo=drm=%s ",$2}' "$ENV_SNAP")$(awk -F'"' '/^CTX_DSVK=/{printf "displayvk=%s ",$2}' "$ENV_SNAP")$(awk -F'"' '/^CTX_WL=/{printf "wayland=%s ",$2}' "$ENV_SNAP")$(awk -F'"' '/^VK_CAP=/{printf "PanVK代际=%s ",$2}' "$ENV_SNAP")$(awk -F'"' '/^VO_GN=/{printf "gpu-next=%s",$2}' "$ENV_SNAP")"
 echo "  GL 用户态   : $(awk -F'"' '/^GL_SRC=/{print $2}' "$ENV_SNAP") 可用DRI=$(awk -F'"' '/^GL_DRIVER=/{print $2}' "$ENV_SNAP")$(awk -F'"' '/^GL_GPU=/{g=$2} /^GL_WHY=/{if(g=="no"&&$2)printf "（原因：%s）",$2}' "$ENV_SNAP")$(awk -F'"' '/^GL_SRC=/{d=$2} /^GL_LIBDIR=/{if(d=="bundle")printf "，包内兜底：%s",$2}' "$ENV_SNAP")  GPU=$(awk -F'"' '/^GPU_TAG=/{print $2}' "$ENV_SNAP")  档位=$(awk -F'"' '/^PROFILE=/{print $2}' "$ENV_SNAP")"
-echo "  未解析依赖  : $(LD_LIBRARY_PATH="$VLD" ldd /usr/local/bin/mpv 2>/dev/null | grep -c 'not found')（已把包内 GL 兜底算进搜索路径）"
+echo "  未解析依赖  : $(LD_LIBRARY_PATH="$VLD" ldd /usr/local/bin/mpv.bin 2>/dev/null | grep -c 'not found')（已把包内 GL 兜底算进搜索路径）"
 # 只读档位段之前的全局段：碰到第一个 [xxx] 就停。早先扫全文件，把"手工覆盖用的档位"
 # 菜单里的 vo=gpu-next/hwdec=rkmpp 也算进"生效档位"，看着像同时生效了四五种配置。
 echo "  生效档位    : $(awk '/^\[/{exit} /^(vo|hwdec|drm-mode|ao|profile|scale|drm-format)=/{printf "%s ",$0}' /usr/local/etc/mpv/mpv.conf 2>/dev/null)"
@@ -1643,8 +1652,8 @@ cat <<MSG
 不需要重装；手动重算：sudo rk-hwaccel-tune    查看探测依据：rk-hwaccel-env
 日常直接：
   mpv-auto <片源>      # 再叠加 分辨率×帧率×位深 与当前会话，逐次最优
-  mpv <片源>           # 走开机调优生成的默认配置（系统无 pipewire 时改用 mpv-auto：
-                       #   libpipewire 等闭包只随包发布、仅由包装器局部注入）
+  mpv <片源>           # 走开机调优生成的默认配置（变更 D 起包装器自动注入依赖闭包，
+                       #   与 mpv-auto 同进场；要按本片细化仍首选 mpv-auto）
 芯片解码能力（板上实测）：
   RK3576 无 AV1 硬解——AV1 一律回落 dav1d 软解（4K60 约 0.9x，8K 不可用）；AV1 硬解需 RK3588。
   10bit 片桌面会话默认走 rkmpp 零拷贝（早期"copy 快 3 倍"是带错误 pitch 补丁的 ffmpeg 实测所致，补丁撤销后 CM3588 复核零拷贝正常，不再按位深强制 copy）。
@@ -1679,6 +1688,10 @@ DBG="${MPV_AUTO_DEBUG:-0}"
 dlog() { [ "$DBG" = 1 ] && echo "[mpv-auto] $*" >&2; return 0; }
 
 # ---------- 1. 环境（探针缺失时退回内置探测，保证单独可用）----------
+# 【变更 D】本脚本自己负责探针与 GL 注入：提前声明标记，让下游 mpv 包装层（/usr/local/bin/mpv
+# 是包装脚本，真身 mpv.bin）跳过二次探测；探针内部回查 MPV_BIN 能力时带着显式 LD 前缀，
+# 命中包装器也只会直通 exec，不会递归。
+export RK_MPV_WRAPPED=1
 RK_ENV=${RK_ENV:-/usr/local/bin/rk-hwaccel-env}
 if [ -x "$RK_ENV" ]; then
   # 键必须列全：GL_SRC/GL_LIBDIR 这些不在里面的话，兜底层判定永远读不到，
@@ -1895,6 +1908,33 @@ fi
 
 exec "$MPV" $VO_ARGS --hwdec="$HW" "$@"
 MPV_AUTO_EOF
+}
+
+#============== 目标机脚本：裸 mpv 直跑包装层（变更 D）========================
+# 真身二进制在打包末尾被挪成 mpv.bin，原位放这份 bash 包装。
+mpv_wrapper() { cat <<'WRAP_EOF'
+#!/usr/bin/env bash
+# mpv 直跑包装层（变更 D）：按 mpv-auto 同一口径注入包内依赖闭包/本地 mesa 后 exec 真身。
+# 背景：本包 mpv 动态链 libpipewire/libass 等，它们只随 glfallback 发布、系统 ld.so
+# 里没有；变更 B 撤掉全局 profile.d 后，不经 mpv-auto 直跑 mpv（GUI"用 mpv 打开"、
+# 终端手敲）一律 rc=127。包装器只动 mpv 自己的进程环境，全局依旧不碰（变更 B 口径）。
+# RK_MPV_WRAPPED：上游（mpv-auto/探针能力查询）已自行注入的标记，命中即直通不二次探测；
+# 本包装器在跑探针之前先置标记，探针内部回查 mpv 时直通 exec——递归在第二层收敛。
+REAL="${0%/*}/mpv.bin"
+[ -x "$REAL" ] || REAL=/usr/local/bin/mpv.bin
+if [ -n "${RK_MPV_WRAPPED:-}" ]; then exec "$REAL" "$@"; fi
+export RK_MPV_WRAPPED=1
+ENV_KEYS=$(/usr/local/bin/rk-hwaccel-env 2>/dev/null | grep -E '^(GL_LIBDIR|GL_DRIDIR|GL_VKICD|VK_OK)=') || ENV_KEYS=""
+eval "$ENV_KEYS" 2>/dev/null || true
+if [ -n "${GL_LIBDIR:-}" ]; then
+  export LD_LIBRARY_PATH="$GL_LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  export LIBGL_DRIVERS_PATH="${GL_DRIDIR:-$GL_LIBDIR/dri}"
+  if [ -n "${GL_VKICD:-}" ] && [ "${VK_OK:-no}" = yes ]; then
+    export VK_DRIVER_FILES="$GL_VKICD" VK_ICD_FILENAMES="$GL_VKICD"
+  fi
+fi
+exec "$REAL" "$@"
+WRAP_EOF
 }
 
 #============== 目标机脚本：开机/热插拔自动调优（环境优化的唯一落点）==========
@@ -2277,6 +2317,11 @@ install_script   > "$STAGE/install.sh"
 rk_hwaccel_env   > "$STAGE$PREFIX/bin/rk-hwaccel-env"
 rk_hwaccel_tune  > "$STAGE$PREFIX/bin/rk-hwaccel-tune"
 mpv_auto          > "$STAGE$PREFIX/bin/mpv-auto"
+# 【变更 D】真身挪后原位放包装器：裸跑 mpv（GUI/终端手敲）也自动拿到与 mpv-auto
+# 同一口径的依赖闭包注入；构建期 GATE 早已对真二进制断言完，此处只做末端换位
+[ -f "$STAGE$PREFIX/bin/mpv" ] || die "staging 里没有 mpv 二进制（构建未产出？）"
+mv -f "$STAGE$PREFIX/bin/mpv" "$STAGE$PREFIX/bin/mpv.bin"
+mpv_wrapper       > "$STAGE$PREFIX/bin/mpv"
 tune_service     > "$STAGE$PREFIX/lib/systemd/system/rk-hwaccel-tune.service"
 tune_late_service > "$STAGE$PREFIX/lib/systemd/system/rk-hwaccel-tune-late.service"
 hotplug_rules    > "$STAGE$PREFIX/share/rk-hwaccel/85-rk-hwaccel-hotplug.rules"
@@ -2294,15 +2339,18 @@ rk35xx 硬件加速播放栈（mpv + ffmpeg-rockchip + MPP/RGA）  构建于 $TS
 按当前会话细化的播放包装器：mpv-auto <片源>；调试决策链：MPV_AUTO_DEBUG=1 mpv-auto …
 EOF
 chmod +x "$STAGE/install.sh" "$STAGE$PREFIX/bin/rk-hwaccel-env" \
-         "$STAGE$PREFIX/bin/rk-hwaccel-tune" "$STAGE$PREFIX/bin/mpv-auto"
+         "$STAGE$PREFIX/bin/rk-hwaccel-tune" "$STAGE$PREFIX/bin/mpv-auto" \
+         "$STAGE$PREFIX/bin/mpv" "$STAGE$PREFIX/bin/mpv.bin"
 
 for sc in "$STAGE/install.sh" "$STAGE$PREFIX/bin/rk-hwaccel-env" \
-          "$STAGE$PREFIX/bin/rk-hwaccel-tune" "$STAGE$PREFIX/bin/mpv-auto"; do
+          "$STAGE$PREFIX/bin/rk-hwaccel-tune" "$STAGE$PREFIX/bin/mpv-auto" \
+          "$STAGE$PREFIX/bin/mpv"; do
   bash -n "$sc" || die "生成的脚本语法错误：$sc"
 done
 # 三个探针脚本走 bash 语法（数组、[[ ]]），但 shebang 是发行版无关的
 # "#!/usr/bin/env bash"——这里只认"首行是 shebang 且指向 bash"，别按固定路径比对
-for sc in "$STAGE$PREFIX/bin/rk-hwaccel-env" "$STAGE$PREFIX/bin/rk-hwaccel-tune" "$STAGE$PREFIX/bin/mpv-auto"; do
+for sc in "$STAGE$PREFIX/bin/rk-hwaccel-env" "$STAGE$PREFIX/bin/rk-hwaccel-tune" \
+          "$STAGE$PREFIX/bin/mpv-auto" "$STAGE$PREFIX/bin/mpv"; do
   head -1 "$sc" | grep -q '^#!.*bash' || die "$sc 缺 bash shebang"
 done
 
@@ -2359,7 +2407,10 @@ rk-hwaccel-local  $TS
       drm vo（tty 直出靠它，构建期 GATE 断言过，缺了就 die）、
       ldd 无 not found、RUNPATH 指向 /usr/local/lib{,64}——以上均在构建期 GATE 断言过
 产物清单:
-  /usr/local/bin/{mpv,ffmpeg,ffprobe,dav1d}   播放器与命令行工具（RUNPATH 自带，不依赖环境变量）
+  /usr/local/bin/{ffmpeg,ffprobe,dav1d}       命令行工具（RUNPATH 自带，不依赖环境变量）
+  /usr/local/bin/mpv(.bin)                    播放器：mpv 是直跑包装器（变更 D），mpv.bin 是
+                                              ELF 真身；直跑时按 mpv-auto 同一口径注入依赖
+                                              闭包，只动 mpv 进程环境，全局不碰
   /usr/local/bin/mpv-auto                     播放包装器：开机结论之上按本片与当前会话再细化
   /usr/local/bin/rk-hwaccel-env               环境探针（唯一事实源，可单独跑来看判定依据）
   /usr/local/bin/rk-hwaccel-tune              按探针落地优化（开机/热插拔/装机三处触发）
@@ -2377,7 +2428,7 @@ cp -f "$STAGE/install.sh" "$STAGE/VERIFY.txt" "$OUT/"
 
 # 打包内容自检：开机自适应三件套必须在包里，且不能预置 mpv.conf（由 tune 开机生成）
 LIST=$(tar tzf "$OUT/$TARBALL")
-for need in usr/local/bin/mpv usr/local/bin/mpv-auto usr/local/bin/rk-hwaccel-env \
+for need in usr/local/bin/mpv usr/local/bin/mpv.bin usr/local/bin/mpv-auto usr/local/bin/rk-hwaccel-env \
             usr/local/bin/rk-hwaccel-tune \
             usr/local/lib/systemd/system/rk-hwaccel-tune.service \
             usr/local/lib/systemd/system/rk-hwaccel-tune-late.service \
