@@ -51,3 +51,30 @@ reboot
 ssh root@<板> 'pgrep -c ukui-kwin_x11; coredumpctl list --no-pager | grep -c ukui'
 # 期望 1 / 实际 0 / 崩溃计数 10+
 ```
+
+## 事后改判（2027-01-01）：真凶不在镜像侧
+
+真凶是 rkmpp-deb-scaffold 的 `rk-hwaccel-tune`：装 ≤-14 代 tar 后一旦判成
+`GL_SRC=bundle`，它往 `/etc/profile.d/rk-hwaccel-glfallback.sh` 写全局
+`LD_LIBRARY_PATH` 指向包内 glfallback 目录；该目录自带 `libglib-2.0`/`libglapi`，
+被所有登录进程优先加载、shadow 系统 glib2，UKUI/Qt 全家桶启动即 SIGSEGV。
+板子若还装着旧 tar：删该文件重登即恢复。
+
+- **-15（提交 30a8f23）**：tune 不再写全局 profile.d，并自愈删除遗留文件；
+  bundle 环境改由 mpv-auto 局部注入；
+- **-16（提交 778b736，变更 A）**：探针候选目录补 `/usr/local/{lib64,lib}/{dri,gbm}`
+  并加 megadrivers 导出符号判据，本镜像路线直接判 `GL_SRC=system`，
+  bundle 路径不再触发。
+
+**结论：镜像（integrate-desktop）无责，本 issue 应据此改判回评/关闭**；
+原"建议 1"的 kwin 存活自检门禁仍值得保留（防同类 LD 污染回归）。
+
+## 第二层遗留（与本 issue 无关，建议另报 UKUI 上游）
+
+崩溃修好后仍"无壁纸/无桌面图标"，是 peony-qt-desktop（peony-3.10.0）桌面视图
+自身不渲染：桌面窗口为 `_NET_WM_WINDOW_TYPE_NORMAL` 型、640×480；外部强制
+`_DESKTOP` 型 + 铺满 1920×1080 映射后（IsViewable），硬件 GL 与
+`LIBGL_ALWAYS_SOFTWARE=1` 两路仍只画空框。杀掉 ukui-kwin 后 root 壁纸立现
+（kwin 强制合成把它刷黑，fork 无视 `[Compositing] Enabled=false`）。
+与 LD_LIBRARY_PATH、GL 后端、scaffold 均无关；peony-3.10.0 无 debuginfo，
+gdb 治本路线暂不可行。

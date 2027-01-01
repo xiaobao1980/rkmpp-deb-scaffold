@@ -3,7 +3,7 @@
 > 实测板卡：FriendlyElec CM3588-NAS（RK3588，Mali-G610 MC4，CSF 架构）
 > 内核：linux-rockchip 6.1.172-vendor-rk35xx，panthor KMD 绑定 renderD130
 > 桌面：UKUI（X11 + lightdm）
-> 播放栈：rkmpp-deb-scaffold v2026.10.25-14（openEuler tar.gz 直发路线）
+> 播放栈：rkmpp-deb-scaffold v2026.10.25-16（openEuler tar.gz 直发路线；-15 变更 B、-16 变更 A）
 > 验证窗口：2026-12-29 ~ 2027-01-01
 > 关联 issue：openeuler-rockchip-builds#1（蓝屏根因+门禁）、#2（UKUI 崩溃风暴）、
 > rkmpp-deb-scaffold#2（tune 探针误判）
@@ -23,6 +23,8 @@
 | 7 | UKUI 开机崩溃风暴（黑屏只剩鼠标） | scaffold tune 全局 LD 注入 | **已修**（v2026.10.25-15） | tune 不再写全局 profile.d，改包装脚本局部注入（§5.1） |
 | 8 | tune 探针把桌面机误判成 tty 档 | scaffold 探针 | **待修** | issue#2（scaffold）已提 has_desktop() 方案 |
 | 9 | panfrost 路线在 vendor 内核 panic | 内核/GPU | **已封死** | 只能走 panthor，勿改 dtb compatible |
+| 10 | 探针漏看 /usr/local，mpv 白背 bundle 兜底 mesa | scaffold 探针 | **已修**（v2026.10.25-16） | 候选补 /usr/local + megadrivers 符号判据（变更 A，§5.1） |
+| 11 | 桌面壁纸/图标不显示 | peony-qt-desktop | **未修**（上游缺陷） | 与崩溃/ LD / GL 后端无关，桌面视图自身不渲染（§5.1 第二层） |
 
 ---
 
@@ -188,7 +190,7 @@ RK3588 的 Mali-G610 是 CSF 架构，JM 驱动路线在此内核上走不通，
 
 ## 5. 未决问题
 
-### 5.1 UKUI 开机崩溃风暴（根因已改判，v2026.10.25-15 修复）
+### 5.1 UKUI 开机崩溃风暴（根因已改判，-15 止血 / -16 根治判定）
 
 现象：lightdm 18:45:36 启动后 5 秒内连环 SIGSEGV——ukui-kwin_x11
 （1.0.5-8.oe2403sp4）、ukui-panel（3.1.0-14）、ukui-search、ukui-flash-disk、
@@ -215,6 +217,29 @@ UKUI/Qt 全家桶启动即 SIGSEGV。桌面崩溃风暴是打包侧自伤，不�
 `/etc/profile.d/rk-hwaccel-glfallback.sh` 后重登即可恢复，或升级到 -15。
 openeuler-rockchip-builds#2 应据此改判回评（镜像侧无责）。
 
+**变更 A 根治"为何会落 bundle"（v2026.10.25-16，提交 778b736）**：本镜像把自建
+Mesa 25.0.7 装在 `/usr/local/lib64`，而探针的三处候选目录（`SYS_DRIDIR`/GBM 目录/
+`DRI_DIRS`）只查发行版路径，整机被判"系统无 GPU 用户态"→ `GL_SRC=bundle`，白背
+24.2.8 兜底。变更 A：
+- 候选补 `/usr/local/{lib64,lib}/{dri,gbm}`，排在发行版路径之后（stock mesa 优先）；
+- 修 megadrivers 同 inode 误杀：mesa 25 的 panfrost/panthor/swrast_dri.so 全指同一
+  `libdril_dri.so`，旧"比 inode"把真驱动判成 swrast 别名；同 inode 时再用导出符号
+  `__driDriverGetExtensions_<drv>`（grep .so 的 .dynstr，板上不依赖 binutils）裁一刀，
+  发行版硬链别名（rockchip_dri.so=swrast 那类）没有该符号照旧拦；
+- system 命中 /usr/local 时探针输出 `GL_LIBDIR`，mpv-auto 只对 mpv 子进程局部注入，
+  仍不碰全局（与变更 B 同一口径）。
+
+板端实测（CM3588）：新探针输出 `GL_SRC=system GL_DRIVER=panfrost
+GL_LIBDIR=/usr/local/lib64`——本镜像路线上 bundle 路径从此不再触发，mpv 直接用
+镜像 Mesa 25.0.7。
+
+**第二层遗留（未修，与本崩溃无关）**：崩溃修好后"无壁纸/无桌面图标"是
+peony-qt-desktop（peony-3.10.0）桌面视图自身不渲染：桌面窗口是 `_NORMAL` 型
+640×480，外部强制 `_DESKTOP` 型 + 铺满映射后，硬件/软件 GL 两路仍只画空框；
+杀掉 ukui-kwin 后 root 壁纸立现（kwin 强制合成把它刷黑，且 fork 无视
+`[Compositing] Enabled=false`）。与 LD_LIBRARY_PATH、GL 后端、scaffold 均无关，
+属 UKUI 独立缺陷，建议另向上游报 issue。
+
 ### 5.2 tune 探针桌面误判（issue：rkmpp-deb-scaffold#2）
 
 `rk-hwaccel-tune.service` 用自身环境的 `DISPLAY/WAYLAND_DISPLAY` 判桌面，
@@ -239,6 +264,11 @@ has_desktop() {
 /usr/local/lib64/dri 的 Mesa 25.0.7"。24.2.8 loader + 25.0.7 驱动实测能工作，
 但这不是设计意图。v2026.10.25-14 起 glfallback 自带 panthor 链接，
 不再依赖镜像 Mesa 版本——**装机验证时以 -14 代 tar 为准**。
+
+v2026.10.25-16 起（变更 A），本镜像路线探针直接判 `GL_SRC=system` 并把
+`/usr/local/lib64` 整套同源注入 mpv 子进程，不再依赖"24.2.8 loader 回落到镜像
+驱动"的运气。装机验收口径相应改为：`rk-hwaccel-env | grep '^GL_SRC='` 期望
+`"system"`（仍出 bundle 即探针没认出来，先报本仓 issue）。
 
 ---
 
@@ -294,3 +324,4 @@ tag 优先流程首次全绿代次，核验结果：
 | 2027-01-01 | 四片源全量复测通过（含 AV1 受控重试）；"重刷+装 -13 tar"模拟实验（摘链仍正常，靠镜像 Mesa 25.0.7 兜底）；PKG_REV 对齐 rev 14 发新代次；issue#1 补三段门禁细节 |
 | 2027-01-01（晚） | v2026.10.25-14 两条流水线全绿，Release 全套资产首次自动齐（§7 核验表） |
 | 2027-01-01（更晚） | rk3576 适配验证把 UKUI 崩溃风暴改判为 tune 全局 LD 注入自伤；-15 代修复（提交 30a8f23），§5.1 同步改判 |
+| 2027-01-01（最新） | -15 tar 流水线绿（14 分钟）；变更 A 提交并打 tag -16（run 53079212229），板端三场景回归全过；§5.1 补两层结论（崩溃已修 / 壁纸图标=peony 桌面视图独立缺陷） |
