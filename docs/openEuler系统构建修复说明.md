@@ -3,7 +3,7 @@
 > 实测板卡：FriendlyElec CM3588-NAS（RK3588，Mali-G610 MC4，CSF 架构）
 > 内核：linux-rockchip 6.1.172-vendor-rk35xx，panthor KMD 绑定 renderD130
 > 桌面：UKUI（X11 + lightdm）
-> 播放栈：rkmpp-deb-scaffold v2026.10.25-18（openEuler tar.gz 直发路线；-15 变更 B、-16 变更 A、-18 闭包修复随包；-17 不含闭包，Release 已下线）
+> 播放栈：rkmpp-deb-scaffold v2026.10.25-18（openEuler tar.gz 直发路线；-15 变更 B、-16 变更 A、-18 闭包修复随包；-17 不含闭包，Release 已下线）；变更 C（tune 桌面档补算）板验通过，待随 -19 入包
 > 验证窗口：2026-12-29 ~ 2027-01-01
 > 关联 issue：openeuler-rockchip-builds#1（蓝屏根因+门禁）、#2（UKUI 崩溃风暴）、
 > rkmpp-deb-scaffold#2（tune 探针误判）
@@ -25,6 +25,7 @@
 | 9 | panfrost 路线在 vendor 内核 panic | 内核/GPU | **已封死** | 只能走 panthor，勿改 dtb compatible |
 | 10 | 探针漏看 /usr/local，mpv 白背 bundle 兜底 mesa | scaffold 探针 | **已修**（v2026.10.25-16） | 候选补 /usr/local + megadrivers 符号判据（变更 A，§5.1） |
 | 11 | 桌面壁纸/图标不显示 | peony-qt-desktop | **未修**（上游缺陷） | 与崩溃/ LD / GL 后端无关，桌面视图自身不渲染（§5.1 第二层） |
+| 12 | tune 开机跑在 DM 前，桌面机首遍恒误判 tty 落 vo=drm | scaffold tune | **已修**（变更 C，随 -19 出） | late 单元 DM 起来后补算桌面档（§5.2） |
 
 ---
 
@@ -242,7 +243,7 @@ peony-qt-desktop（peony-3.10.0）桌面视图自身不渲染：桌面窗口是 
 `[Compositing] Enabled=false`）。与 LD_LIBRARY_PATH、GL 后端、scaffold 均无关，
 属 UKUI 独立缺陷，建议另向上游报 issue。
 
-### 5.2 tune 探针桌面误判（issue：rkmpp-deb-scaffold#2）
+### 5.2 tune 探针桌面误判（issue：rkmpp-deb-scaffold#2；已修：变更 C）
 
 `rk-hwaccel-tune.service` 用自身环境的 `DISPLAY/WAYLAND_DISPLAY` 判桌面，
 systemd 系统服务上下文里恒为空 → 桌面机被误判成无头 tty 档 → 落 `vo=drm` →
@@ -259,6 +260,32 @@ has_desktop() {
 
 外加时序处理：tune.service `After=display-manager.service` + `Wants=`，
 或 DM unit 为 enabled（哪怕 inactive）即按"将要有桌面"处理并在 DM 起后重跑。
+
+**修复落地（变更 C，两遍补算）**：开机主单元保持 `Before=display-manager` 不动——
+权限/组/ld.so 这些与会话无关的动作必须赶在桌面读配置前落地，误判交给第二遍解决：
+
+- 新增 `rk-hwaccel-tune-late.service`（`After=graphical.target display-manager.service`、
+  `WantedBy=graphical.target`），跑 `rk-hwaccel-tune --reason=desktop`：先等图形会话
+  真实出现（X socket / wayland socket，上限 60s），再走探针重算并覆盖 mpv.conf 为
+  真实桌面档。无头机 graphical.target 照样到达，超时后按 tty 重算、与首遍结论一致，
+  无副作用；
+- 首遍遇到 "DM 已 enabled 但会话未起" 时日志明说"桌面档由 late 单元补算"，
+  不再让人对着 vo=drm 猜原因。
+
+板端验证（CM3588 热部署新 tune + late 单元后整机重启）：
+
+- 首遍 `触发=boot 会话=tty 档位=rk-drm-gl`，日志打出 "DM=lightdm 已启用但图形会话
+  未起…late 单元补算（变更 C）"；
+- 26s 后 late 单元起跑（会话已起，等待环立即命中），mpv.conf 终态
+  `触发: desktop 档位: rk-x11-gpu`；
+- 带 LD 的裸 mpv 按全局配置（vo=gpu-next + x11egl）6 秒播放 rc=0——§5.2 的
+  "与 X 抢 DRM master 挂死"场景消除；kwin 存活正常。
+
+**新发现（未修，另立变更）**：板上系统无 pipewire（`ldconfig -p` 0 命中），
+libpipewire 只随 glfallback 发布，而变更 B 后全局不再挂 LD——从桌面终端直接跑
+`mpv <片源>`（不经 mpv-auto）会 rc=127 起不来。属依赖闭包只在包装器注入的既有缺口，
+非变更 C 引入；候选修法是把 `/usr/local/bin/mpv` 改成"先 eval 探针注入再 exec 真身"
+的薄包装。
 
 ### 5.3 跨版本 loader 混搭的运气成分
 
@@ -331,3 +358,4 @@ tag 优先流程首次全绿代次，核验结果：
 | 2027-01-01（更晚） | rk3576 适配验证把 UKUI 崩溃风暴改判为 tune 全局 LD 注入自伤；-15 代修复（提交 30a8f23），§5.1 同步改判 |
 | 2027-01-01（最新） | -15 tar 流水线绿（14 分钟）；变更 A 提交并打 tag -16（run 53079212229），板端三场景回归全过；§5.1 补两层结论（崩溃已修 / 壁纸图标=peony 桌面视图独立缺陷） |
 | 2027-01-01（深夜） | -17 流水线绿但不含闭包修复（tag 被并行会话占用）；闭包补漏入源码（5d13af9）后 -18（20428d9）两条流水线全绿，Release 自动重建为 Latest；用户删除全部旧 Release（git tag 留档）；README 直链统一指 releases/latest、VERIFY.txt 生成文案按变更 A 口径更新 |
+| 2027-01-01（最深夜） | -18 正式 tar 板端全点复验通过（探针 system+闭包、profile.d 干净、4K H265 rc=0 双 rkvdec ~15%），板侧热修残留清除；变更 C 落地：late 单元桌面档补算 + 首遍"待补算"日志，板端整机重启两遍链路验证通过；发现裸 mpv 缺 libpipewire 闭包的新缺口（§5.2 末，候选变更 D） |

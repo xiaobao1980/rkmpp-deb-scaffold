@@ -12,7 +12,8 @@
 #       开机自适应（tar 内，见第 5 条变更）：
 #         /usr/local/bin/rk-hwaccel-env            环境探针（单一事实源）
 #         /usr/local/bin/rk-hwaccel-tune           按探针结论落地优化（开机/热插拔/装机）
-#         /usr/local/lib/systemd/system/rk-hwaccel-tune.service  开机触发
+#         /usr/local/lib/systemd/system/rk-hwaccel-tune.service  开机触发（DM 之前）
+#         /usr/local/lib/systemd/system/rk-hwaccel-tune-late.service  桌面档补算（DM 之后，变更 C）
 #         /usr/local/share/rk-hwaccel/*.rules      热插拔触发 + mpp 设备权限补位
 #         /usr/local/bin/mpv-auto                  每次播放的会话×片源细化
 #       GL 兜底层（见 v2.3 变更）：
@@ -242,6 +243,16 @@
 #        d. 板验补漏（-16 首装实测）：GL_LIBDIR 尾随 glfallback/lib——libpipewire/libass
 #           等依赖闭包只随包发布，只给 /usr/local 会让 mpv "error while loading shared
 #           libraries"；闭包排后，mesa 仍同源优先。
+#  29) tune 开机桌面误判双层方案（【变更 C】，scaffold#2 / 修复说明 §5.2）：
+#      开机主单元刻意 Before=display-manager（权限/组/ld.so 不依赖会话、要赶在桌面
+#      读配置前落地），桌面机首遍恒判"会话=tty"→ 全局 mpv.conf 落 vo=drm，mpv 与 X
+#      抢 DRM master 挂死。修法两层：
+#        a. 新增 rk-hwaccel-tune-late.service（After=graphical.target）：DM 起来后
+#         以 --reason=desktop 补算一遍，等图形会话真实出现（X socket / wayland socket，
+#           上限 60s）再跑探针，桌面机据此重写 mpv.conf 为桌面档；
+#        b. 首遍遇"DM 已 enabled 但会话未起"时在日志明说"将由 late 单元补算"，
+#           不再让人对着 vo=drm 猜原因；无头服务器 DM=none，late 单元超时后照旧
+#           判 tty，结论与首遍一致、无副作用。
 #===============================================================================
 set -euo pipefail
 
@@ -1573,11 +1584,12 @@ fi
 step "3/5 登记开机自适应（本机环境每次开机/热插拔都会重新判定）"
 mkdir -p /etc/systemd/system
 if command -v systemctl >/dev/null 2>&1; then
-  for u in rk-hwaccel-tune.service; do
+  for u in rk-hwaccel-tune.service rk-hwaccel-tune-late.service; do
     [ -f "/usr/local/lib/systemd/system/$u" ] || { warn "缺 $u 单元文件，跳过开机调优登记"; continue; }
     systemctl enable "$u" >/dev/null 2>&1 || warn "systemctl enable $u 失败（可手动 ln -s）"
   done
   echo "  已启用 rk-hwaccel-tune.service（开机在 graphical.target 之前调优）"
+  echo "  已启用 rk-hwaccel-tune-late.service（DM 起来后补算桌面档，变更 C）"
   if [ -f /usr/local/share/rk-hwaccel/85-rk-hwaccel-hotplug.rules ]; then
     install -m 0644 /usr/local/share/rk-hwaccel/85-rk-hwaccel-hotplug.rules /etc/udev/rules.d/85-rk-hwaccel-hotplug.rules
     udevadm control --reload-rules 2>/dev/null || true
@@ -1631,7 +1643,8 @@ cat <<MSG
 不需要重装；手动重算：sudo rk-hwaccel-tune    查看探测依据：rk-hwaccel-env
 日常直接：
   mpv-auto <片源>      # 再叠加 分辨率×帧率×位深 与当前会话，逐次最优
-  mpv <片源>           # 走开机调优生成的默认配置
+  mpv <片源>           # 走开机调优生成的默认配置（系统无 pipewire 时改用 mpv-auto：
+                       #   libpipewire 等闭包只随包发布、仅由包装器局部注入）
 芯片解码能力（板上实测）：
   RK3576 无 AV1 硬解——AV1 一律回落 dav1d 软解（4K60 约 0.9x，8K 不可用）；AV1 硬解需 RK3588。
   10bit 片桌面会话默认走 rkmpp 零拷贝（早期"copy 快 3 倍"是带错误 pitch 补丁的 ffmpeg 实测所致，补丁撤销后 CM3588 复核零拷贝正常，不再按位深强制 copy）。
@@ -1921,6 +1934,18 @@ FORCE_1080P=1      # 4K 屏 + 无 GPU 时 DRM 强制 1080p 输出（实测流畅
 RK_ENV=${RK_ENV:-/usr/local/bin/rk-hwaccel-env}
 [ -x "$RK_ENV" ] || { say "探针缺失（$RK_ENV），跳过调优"; exit 1; }
 [ -e /dev/mpp_service ] || { say "无 /dev/mpp_service：非 vendor 内核，不做任何改动"; exit 0; }
+# 【变更 C】桌面档补算遍：开机主单元刻意跑在 DM 之前，桌面机首遍恒判 tty（§5.2 误判）。
+# reason=desktop 由 rk-hwaccel-tune-late.service 触发：等图形会话真实出现再跑探针——
+# X 看 /tmp/.X11-unix 套接字，Wayland 看各用户 XDG_RUNTIME_DIR 的 wayland-* 套接字。
+# 无头服务器 DM 永远不起，60s 超时后照跑：探针仍判 tty，结论与首遍一致、无副作用。
+if [ "$REASON" = desktop ]; then
+  n=0
+  while [ "$n" -lt 60 ]; do
+    ls /tmp/.X11-unix/X* >/dev/null 2>&1 && break
+    ls /run/user/*/wayland-* >/dev/null 2>&1 && break
+    n=$((n+1)); sleep 1
+  done
+fi
 # 探针输出先收进变量再 eval：直接 eval "$(...)" 时探针若中途死掉（set -u 下踩到未设
 # 变量、脚本被截断等），tune 会在下一行的 ${DISTRO_ID} 上再崩一次，报错完全指不到根因。
 ENV_OUT=$("$RK_ENV" 2>&1); ENV_RC=$?
@@ -1928,6 +1953,11 @@ ENV_OUT=$("$RK_ENV" 2>&1); ENV_RC=$?
 grep -q '^PROFILE=' <<<"$ENV_OUT" || { say "探针 $RK_ENV 没给出结论（输出 $(wc -l <<<"$ENV_OUT") 行）：$(tail -2 <<<"$ENV_OUT" | tr '\n' ' ')"; exit 1; }
 eval "$ENV_OUT"   # SESSION/GPU/GBM/XV/SCREEN_*/PROFILE/CTX_*/VK_ICD...（必须命令替换；直接 eval 路径等于只把探针打印出来）
 say "触发=$REASON 发行版=$DISTRO_ID($FAMILY) 会话=$SESSION 桌面=$DE GPU=$GPU/${GPU_DRV:-none} GBM=$GBM GL=${GL_SRC:-none}/${GL_DRIVER:-none} 屏=${SCREEN_CONN:-未接}(${SCREEN_NATIVE:-无}) 档位=$PROFILE"
+# 【变更 C】首遍的桌面机误判说破：DM 已 enabled 但图形会话还没起，本遍按 tty 落配置，
+# 待 rk-hwaccel-tune-late.service 在 DM 起来后以 reason=desktop 重算成桌面档。
+if [ "$REASON" = boot ] && [ "$SESSION" = tty ] && [ "${DM:-none}" != none ]; then
+  say "DM=$DM 已启用但图形会话未起：首遍暂按 tty 档落配置，桌面档由 late 单元在 DM 起来后补算（变更 C）"
+fi
 
 run() { [ "$DRY" = 1 ] && { say "  [dry-run] $*"; return 0; }; "$@"; }
 
@@ -2195,6 +2225,30 @@ WantedBy=multi-user.target
 EOF
 }
 
+# 【变更 C】桌面档补算单元：主单元刻意 Before=display-manager，桌面机首遍恒判 tty、
+# 全局 mpv.conf 落 vo=drm（与 X 抢 DRM master 挂死，scaffold#2）。本单元排在
+# graphical.target 之后重探重算。无 DM 的机器 graphical.target 照样到达（它只是靶点），
+# tune 内部等会话 60s 超时后按 tty 重算，与首遍结论一致，无副作用。
+tune_late_service() { cat <<'EOF'
+[Unit]
+Description=RK35xx 硬解栈桌面档补算（显示管理器起来后按真实会话重算 mpv 参数）
+Documentation=file:/usr/local/share/rk-hwaccel/README
+After=graphical.target display-manager.service
+# 非 vendor 内核（无 mpp 设备）不跑，与主单元同一闸
+ConditionPathExists=/dev/mpp_service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/rk-hwaccel-tune --reason=desktop --quiet
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=graphical.target
+EOF
+}
+
 hotplug_rules() { cat <<'EOF'
 # HDMI/DP 插拔后重算硬件加速参数（换 4K/1080p 屏、接不接屏结论不同）
 # RUN+= 必须快进快出，故用 systemd-run --no-block 异步派发给 tune
@@ -2224,14 +2278,17 @@ rk_hwaccel_env   > "$STAGE$PREFIX/bin/rk-hwaccel-env"
 rk_hwaccel_tune  > "$STAGE$PREFIX/bin/rk-hwaccel-tune"
 mpv_auto          > "$STAGE$PREFIX/bin/mpv-auto"
 tune_service     > "$STAGE$PREFIX/lib/systemd/system/rk-hwaccel-tune.service"
+tune_late_service > "$STAGE$PREFIX/lib/systemd/system/rk-hwaccel-tune-late.service"
 hotplug_rules    > "$STAGE$PREFIX/share/rk-hwaccel/85-rk-hwaccel-hotplug.rules"
 mpp_rules        > "$STAGE$PREFIX/share/rk-hwaccel/99-rk-mpp.rules"
 # 说明文档：systemd 单元的 Documentation= 指向这里，同时也是装机后的速查
 cat > "$STAGE$PREFIX/share/rk-hwaccel/README" <<EOF
 rk35xx 硬件加速播放栈（mpv + ffmpeg-rockchip + MPP/RGA）  构建于 $TS
 
-开机自适应：rk-hwaccel-tune.service 在每次开机（图形会话之前）重新探测环境并生成
-  /usr/local/etc/mpv/mpv.conf；换显示器由 udev(85-rk-hwaccel-hotplug.rules) 触发重算。
+开机自适应：两遍口径（变更 C）——rk-hwaccel-tune.service 每次开机（图形会话之前）先跑
+  一遍，负责权限/组/ld.so 并按当时会话落配置；桌面机此时 DM 未起、必然判 tty，
+  待图形会话起来后由 rk-hwaccel-tune-late.service 补算一遍，mpv.conf 终态为真实桌面档。
+  换显示器由 udev(85-rk-hwaccel-hotplug.rules) 触发重算。
   开关在 /etc/rk-hwaccel-tune.conf（AUTO_GROUPS/WRITE_CONF/FORCE_1080P）。
 探测能力清单（发行版/内核/芯片/GPU/会话/桌面/显示器）：rk-hwaccel-env
 按当前会话细化的播放包装器：mpv-auto <片源>；调试决策链：MPV_AUTO_DEBUG=1 mpv-auto …
@@ -2286,7 +2343,9 @@ rk-hwaccel-local  $TS
 安装: scp 本 tar 与 install.sh 同目录 → sudo bash install.sh [用户名 ...]
       install.sh 解包 + 检查系统库 + 登记开机自适应 + 跑第一遍；缺系统库只点名不代装
       （不动系统包管理状态）。真正的按环境优化在
-      每次开机（rk-hwaccel-tune.service，图形会话之前）与显示器热插拔（udev）时重算：
+      每次开机分两遍（早遍 rk-hwaccel-tune.service + DM 起来后桌面补算遍
+      rk-hwaccel-tune-late.service，变更 C；无头机补算遍超时后维持 tty 结论）
+      与显示器热插拔（udev）时重算：
       发行版、vendor 内核、有/无桌面、X11/Wayland、GNOME/XFCE/KDE、GPU+GBM+Xv 能力、
       当前接到的是 1080p 还是 4K 屏 → 生成对应 vo/hwdec/drm-format/drm-mode/scale/ao 与
       mpv profile 段；同时补 udev 规则、ld.so.conf.d，并把可登录非 root 用户加进
@@ -2321,6 +2380,7 @@ LIST=$(tar tzf "$OUT/$TARBALL")
 for need in usr/local/bin/mpv usr/local/bin/mpv-auto usr/local/bin/rk-hwaccel-env \
             usr/local/bin/rk-hwaccel-tune \
             usr/local/lib/systemd/system/rk-hwaccel-tune.service \
+            usr/local/lib/systemd/system/rk-hwaccel-tune-late.service \
             usr/local/share/rk-hwaccel/85-rk-hwaccel-hotplug.rules \
             usr/local/share/rk-hwaccel/99-rk-mpp.rules; do
   printf '%s\n' "$LIST" | grep -qx "$need" || die "tar 内缺 $need"
