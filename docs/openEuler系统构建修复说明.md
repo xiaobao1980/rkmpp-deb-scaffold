@@ -247,7 +247,26 @@ pgrep -c ukui-kwin_x11                   # 期望 1；0 即踩 §5.1
 
 ---
 
-## 7. 时间线
+## 7. v2026.10.25-14 发布核验（2027-01-01）
+
+tag 优先流程首次全绿代次，核验结果：
+
+| 核验项 | 结果 |
+|---|---|
+| openEuler 流水线自动进 Release（permissions 修复首验） | ✓ 成功，无需手动补挂 |
+| Release 全套资产 | ✓ 10 deb + tar.gz + sha256 + install.sh + VERIFY.txt 齐 |
+| deb 包号与 tag 对齐 | ✓ 全部 2026.10.25-14（rev 错位一代已纠正） |
+| tar 内 panthor 链接 | ✓ glfallback/lib/dri/panthor_dri.so → ../libgallium-24.2.8.so |
+| 链接实体真含 panthor | ✓ libgallium strings 命中 __driDriverGetExtensions_panthor ×2 |
+| tar sha256 校验 | ✓ OK（47,700,205 字节，rk-hwaccel-local-20261231-1835） |
+
+意义：本代 tar 自带 panthor 入口，装机后**不再依赖镜像 Mesa 版本**；
+此前"-13 tar 摘链仍正常"靠的是镜像 Mesa 25.0.7 兜底（§5.3），现在双保险齐。
+
+遗留观察项：本代 openEuler 编译耗时约 96 分钟（上代 16 分钟），结论成功但
+耗时异常——托管 runner 波动或脚本某步变慢，下代再观察。
+
+## 8. 时间线
 
 | 日期 | 事件 |
 |------|------|
@@ -255,3 +274,4 @@ pgrep -c ukui-kwin_x11                   # 期望 1；0 即踩 §5.1
 | 2026-12-30 | 10bit 蓝屏排查：panfrost 路线串口取证失败→锁定 panthor；镜像注入 Mesa 25.0.7；glfallback 手工补链验证；-13 tag 发布（openEuler Release 资产因缺 permissions 失败，后补） |
 | 2026-12-31 | UKUI 崩溃风暴 coredump 取证；tune 探针误判定位；三份 issue 发布；工作流补 permissions |
 | 2027-01-01 | 四片源全量复测通过（含 AV1 受控重试）；"重刷+装 -13 tar"模拟实验（摘链仍正常，靠镜像 Mesa 25.0.7 兜底）；PKG_REV 对齐 rev 14 发新代次；issue#1 补三段门禁细节 |
+| 2027-01-01（晚） | v2026.10.25-14 两条流水线全绿，Release 全套资产首次自动齐（§7 核验表） |
