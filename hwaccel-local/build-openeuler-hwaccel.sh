@@ -2273,11 +2273,16 @@ rk-hwaccel-local  $TS
       的 Bifrost（G31/G52/G76…）与更早 Midgard 没有可用 Vulkan，Mesa 照样把 ICD json
       装进系统 → 探针认 GPU 代际而不是"有没有 ICD 文件"，否则 mpv 起 displayvk 直接黑屏。
       Valhall 板要 displayvk 需构建时 PLACEBO_VULKAN=1（额外带 glslang/shaderc 与 loader）
-      GLES 档的判据不是"看得见 libgbm"而是"dri 目录里有能用的 GPU 驱动（GL_GPU）"：
-      openEuler 24.03 裸 mesa 只带 kms_swrast/swrast（rockchip_dri.so 是 tinydrm 面板驱动，
-      没有 panfrost_dri.so），这种机器上装系统 mesa 也不会得到 GPU GLES——vo=drm 会落到
-      kms_swrast 纯 CPU 光栅，比 KMS 拷帧更慢还更像"GPU 生效"。所以该发行版要 GLES 直出
-      只能靠本包的 glfallback（探针会自动整包换用它，不与系统 mesa 混染）。
+      GLES 档的判据不是"看得见 libgbm"而是"dri 目录里有能用的 GPU 驱动（GL_GPU）"。
+      分两种情形（【变更 A】后）：
+        * 裸 openEuler 24.03 仓库 mesa 只带 kms_swrast/swrast（rockchip_dri.so 是
+          tinydrm 面板驱动，没有 panfrost_dri.so），判 GL_SRC=bundle，整包换用本包
+          glfallback（不与系统 mesa 混染）——vo=drm 落 kms_swrast 纯 CPU 光栅比 KMS
+          拷帧更慢还更像"GPU 生效"，故绝不发软件 GLES 档冒充硬件；
+        * 系统自建/镜像 Mesa 装在 /usr/local/lib64（如本仓配套 openEuler 镜像的 25.0.7，
+          megadrivers 下同 inode 靠 __driDriverGetExtensions_<drv> 导出符号识别），
+          判 GL_SRC=system，GL_LIBDIR 指向 /usr/local/lib64 并尾随 glfallback 补非
+          mesa 依赖闭包（libpipewire/libass 等），只经 mpv-auto 局部 export，不写全局。
 安装: scp 本 tar 与 install.sh 同目录 → sudo bash install.sh [用户名 ...]
       install.sh 解包 + 检查系统库 + 登记开机自适应 + 跑第一遍；缺系统库只点名不代装
       （不动系统包管理状态）。真正的按环境优化在
@@ -2302,7 +2307,8 @@ rk-hwaccel-local  $TS
   /usr/local/lib{,64}/*.so                    运行时库（mpv 动态链这份）
   /usr/local/etc/mpv/mpv.conf                 由 rk-hwaccel-tune 开机生成，本包不预置
   /usr/local/share/rk-hwaccel/glfallback/     GL 兜底层（libgbm/libEGL/GLES/Vulkan + 依赖闭包）
-                                              只在系统本身缺 GL 时启用，桌面机完全不碰
+                                              系统缺 GL 时整包启用；系统 mesa 在 /usr/local 时
+                                              也只借其依赖闭包。均仅 mpv 进程局部注入，全局环境不碰
 EOF
 
 tar --numeric-owner -C "$STAGE" -czf "$OUT/$TARBALL" usr install.sh VERIFY.txt

@@ -3,7 +3,7 @@
 > 实测板卡：FriendlyElec CM3588-NAS（RK3588，Mali-G610 MC4，CSF 架构）
 > 内核：linux-rockchip 6.1.172-vendor-rk35xx，panthor KMD 绑定 renderD130
 > 桌面：UKUI（X11 + lightdm）
-> 播放栈：rkmpp-deb-scaffold v2026.10.25-16（openEuler tar.gz 直发路线；-15 变更 B、-16 变更 A）
+> 播放栈：rkmpp-deb-scaffold v2026.10.25-18（openEuler tar.gz 直发路线；-15 变更 B、-16 变更 A、-18 闭包修复随包；-17 不含闭包，Release 已下线）
 > 验证窗口：2026-12-29 ~ 2027-01-01
 > 关联 issue：openeuler-rockchip-builds#1（蓝屏根因+门禁）、#2（UKUI 崩溃风暴）、
 > rkmpp-deb-scaffold#2（tune 探针误判）
@@ -272,6 +272,9 @@ v2026.10.25-16 起（变更 A），本镜像路线探针直接判 `GL_SRC=system
 驱动"的运气。装机验收口径相应改为：`rk-hwaccel-env | grep '^GL_SRC='` 期望
 `"system"`（仍出 bundle 即探针没认出来，先报本仓 issue）。
 
+注意：-16/-17 两代的变更 A 首版缺 `GL_LIBDIR` 依赖闭包（纯 /usr/local 注入下 mpv
+加载 libpipewire 失败），-18 起随包修复——装机验收请以 **-18 代 tar** 为准。
+
 ---
 
 ## 6. 复现与验收清单
@@ -327,3 +330,4 @@ tag 优先流程首次全绿代次，核验结果：
 | 2027-01-01（晚） | v2026.10.25-14 两条流水线全绿，Release 全套资产首次自动齐（§7 核验表） |
 | 2027-01-01（更晚） | rk3576 适配验证把 UKUI 崩溃风暴改判为 tune 全局 LD 注入自伤；-15 代修复（提交 30a8f23），§5.1 同步改判 |
 | 2027-01-01（最新） | -15 tar 流水线绿（14 分钟）；变更 A 提交并打 tag -16（run 53079212229），板端三场景回归全过；§5.1 补两层结论（崩溃已修 / 壁纸图标=peony 桌面视图独立缺陷） |
+| 2027-01-01（深夜） | -17 流水线绿但不含闭包修复（tag 被并行会话占用）；闭包补漏入源码（5d13af9）后 -18（20428d9）两条流水线全绿，Release 自动重建为 Latest；用户删除全部旧 Release（git tag 留档）；README 直链统一指 releases/latest、VERIFY.txt 生成文案按变更 A 口径更新 |

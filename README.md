@@ -6,7 +6,10 @@ MPP + librga + ffmpeg-rockchip + mpv 0.41，X11 / Wayland 双后端，GNOME / Xf
 全部产物由 GitHub Actions 构建，**同 pin 重编逐字节一致**（SOURCE_DATE_EPOCH 钉死，可 `sha256sum` 对账）。
 完整文档见 [说明书.md](说明书.md)。
 
-## 产物矩阵（[最新 Release](https://github.com/xiaobao1980/rkmpp-deb-scaffold/releases/tag/v2026.10.25-3)）
+## 产物矩阵（[最新 Release](https://github.com/xiaobao1980/rkmpp-deb-scaffold/releases/latest)）
+
+> Release 仅保留最新代次，旧代次资产已下线（git tag 仍留档）。历史代次核验记录见
+> [docs/openEuler系统构建修复说明.md](docs/openEuler系统构建修复说明.md)。
 
 | 目标系统 | 拿什么 | 怎么装 |
 | --- | --- | --- |
