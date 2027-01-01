@@ -74,7 +74,7 @@ ssh root@<板> 'pgrep -c ukui-kwin_x11; coredumpctl list --no-pager | grep -c uk
 CM3588 板验通过（含整机重启两遍 tune 链路），已带收尾评论关闭
 openeuler-rockchip-builds#2（reason=completed）。
 
-## 第二层遗留（与本 issue 无关，建议另报 UKUI 上游）
+## 第二层遗留（与本 issue 无关，已另报 UKUI 上游 ukui/peony#685）
 
 崩溃修好后仍"无壁纸/无桌面图标"，是 peony-qt-desktop（peony-3.10.0）桌面视图
 自身不渲染：桌面窗口为 `_NET_WM_WINDOW_TYPE_NORMAL` 型、640×480；外部强制

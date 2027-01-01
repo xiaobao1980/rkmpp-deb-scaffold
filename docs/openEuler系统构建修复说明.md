@@ -24,7 +24,7 @@
 | 8 | tune 探针把桌面机误判成 tty 档 | scaffold 探针 | **待修** | issue#2（scaffold）已提 has_desktop() 方案 |
 | 9 | panfrost 路线在 vendor 内核 panic | 内核/GPU | **已封死** | 只能走 panthor，勿改 dtb compatible |
 | 10 | 探针漏看 /usr/local，mpv 白背 bundle 兜底 mesa | scaffold 探针 | **已修**（v2026.10.25-16） | 候选补 /usr/local + megadrivers 符号判据（变更 A，§5.1） |
-| 11 | 桌面壁纸/图标不显示 | peony-qt-desktop | **未修**（上游缺陷） | 与崩溃/ LD / GL 后端无关，桌面视图自身不渲染（§5.1 第二层） |
+| 11 | 桌面壁纸/图标不显示 | peony-qt-desktop | **未修**（上游缺陷，已报 ukui/peony#685） | 与崩溃/ LD / GL 后端无关，桌面视图自身不渲染（§5.1 第二层） |
 | 12 | tune 开机跑在 DM 前，桌面机首遍恒误判 tty 落 vo=drm | scaffold tune | **已修**（变更 C，随 -19 出） | late 单元 DM 起来后补算桌面档（§5.2） |
 | 13 | 不经 mpv-auto 裸跑 mpv 缺依赖闭包 rc=127 | scaffold 打包 | **已修**（变更 D，随 -19 出） | mpv 直跑包装器 + mpv.bin 真身，同口径局部注入（§5.2 末） |
 
@@ -242,7 +242,7 @@ peony-qt-desktop（peony-3.10.0）桌面视图自身不渲染：桌面窗口是 
 640×480，外部强制 `_DESKTOP` 型 + 铺满映射后，硬件/软件 GL 两路仍只画空框；
 杀掉 ukui-kwin 后 root 壁纸立现（kwin 强制合成把它刷黑，且 fork 无视
 `[Compositing] Enabled=false`）。与 LD_LIBRARY_PATH、GL 后端、scaffold 均无关，
-属 UKUI 独立缺陷，建议另向上游报 issue。
+属 UKUI 独立缺陷，已另向上游报 issue（[ukui/peony#685](https://github.com/ukui/peony/issues/685)）。
 
 ### 5.2 tune 探针桌面误判（issue：rkmpp-deb-scaffold#2；已修：变更 C）
 
