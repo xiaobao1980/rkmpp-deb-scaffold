@@ -91,9 +91,10 @@
 #   4) 探针新增 GL_SRC=system|bundle|none 与 GL_LIBDIR/GL_DRIDIR/GL_VKICD：系统在 GBM
 #      缺失但包内有兜底时不再降级 GPU=no，mpv 能力面查询也改成带兜底环境再跑（裸机上
 #      不带兜底连 --help 都会加载失败）。
-#   5) 启用点只有两处且互斥于系统 mesa：mpv-auto 播放前 export；tune 另写
-#      /etc/profile.d/rk-hwaccel-glfallback.sh 覆盖手工敲 mpv 的场景。系统日后装了 mesa，
-#      下次开机自动撤销。
+#   5) 启用点只有一处：mpv-auto 播放前调 rk-hwaccel-env 局部 export。【变更 B】不再写
+#      /etc/profile.d 全局 LD_LIBRARY_PATH——glfallback 自带 libglib-2.0/libglapi，被登录
+#      进程全局 LD 优先加载会 shadow 系统 glib2、把 UKUI/Qt 桌面拖进启动即崩的风暴；
+#      tune 改为自愈式删除历史遗留的 rk-hwaccel-glfallback.sh。
 #   6) install.sh 预检改为两次 ldd 求差集：兜底能覆盖的只提示不拦，覆盖不到的才报错。
 #   7) 打包新增毒判：glfallback 的 .so 出现在 usr/local/lib 直接 die（防 shadow 系统 mesa）。
 #   8) mesa 取不到/编失败一律降级为"不带兜底"并写明原因，不拖垮整包构建（GLBUNDLE=0 可显式关）。
@@ -1892,26 +1893,19 @@ if ! grep -qs '/usr/local/lib64' "$LDCONF" 2>/dev/null; then
 fi
 
 # 包内 GL 兜底层（裸 vendor 镜像系统里根本没有 GBM/EGL，实测 mpv 连加载都失败）。
-# mpv-auto 自带这份环境；这里额外挂 profile.d 是为了"手工敲 mpv/ffprobe"也能跑。
-# 只在探针判定该用时写；日后系统自己装了 mesa，下次开机自动撤掉。
+# 【变更 B】不再往 /etc/profile.d 注入全局 LD_LIBRARY_PATH。glfallback 目录自带
+#   libglib-2.0/libglapi 等，一旦经 profile.d 被所有登录进程优先 LD 加载，会 shadow
+#   系统 glib2，把 UKUI/Qt 桌面拖进启动即 SIGSEGV 的崩溃风暴（2026-12 CM3588 实测）。
+#   包内 mesa 环境本就由 mpv-auto / ffprobe 包装脚本调 rk-hwaccel-env 局部注入，
+#   无需全局 profile.d；这里只做自愈：清掉历史版本遗留的 $GLPB。
 GLPB=/etc/profile.d/rk-hwaccel-glfallback.sh
-if [ "${GL_SRC:-}" = bundle ] && [ -n "${GL_LIBDIR:-}" ]; then
+if [ -f "$GLPB" ]; then
   if [ "$DRY" = 1 ]; then
-    say "  [dry-run] 写 $GLPB（系统无 GL → 挂包内 mesa：$GL_LIBDIR）"
+    say "  [dry-run] 删除历史遗留的 $GLPB（bundle 环境改由 mpv-auto 局部注入，不再全局挂 LD）"
   else
-    { printf '%s\n' \
-        "# 由 rk-hwaccel-tune 生成：系统缺 GBM/EGL，改用本包自带的 mesa" \
-        "LD_LIBRARY_PATH=\"$GL_LIBDIR\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\"" \
-        "export LD_LIBRARY_PATH" \
-        "export LIBGL_DRIVERS_PATH=\"$GL_DRIDIR\""
-      [ -n "${GL_VKICD:-}" ] && [ "${VK_CAP:-unknown}" != no ] \
-        && printf 'export VK_DRIVER_FILES="%s" VK_ICD_FILENAMES="%s"\n' "$GL_VKICD" "$GL_VKICD"
-      :; } > "$GLPB"
-    say "系统无 GL 用户态：已挂包内 mesa（$GLPB）"
+    run rm -f "$GLPB"
+    say "已撤掉全局包内 mesa 的 profile.d 挂载（bundle 环境改由 mpv-auto 局部注入）"
   fi
-elif [ -f "$GLPB" ]; then
-  run rm -f "$GLPB"
-  say "系统已有 GL 用户态：撤掉包内 mesa 的 profile.d 挂载"
 fi
 
 # ---------- 2. 设备权限：udev 规则 + 现存节点 ----------
