@@ -227,7 +227,9 @@ Mesa 25.0.7 装在 `/usr/local/lib64`，而探针的三处候选目录（`SYS_DR
   `__driDriverGetExtensions_<drv>`（grep .so 的 .dynstr，板上不依赖 binutils）裁一刀，
   发行版硬链别名（rockchip_dri.so=swrast 那类）没有该符号照旧拦；
 - system 命中 /usr/local 时探针输出 `GL_LIBDIR`，mpv-auto 只对 mpv 子进程局部注入，
-  仍不碰全局（与变更 B 同一口径）。
+  仍不碰全局（与变更 B 同一口径）；`GL_LIBDIR` 需尾随 `glfallback/lib` 依赖闭包
+  ——libpipewire/libass 等只随包发布，只给 `/usr/local` 会让 mpv 加载失败
+  （-16 首装实测补上，CM3588 双 rkvdec ~15% 负载 4K 播放通过后入源码）。
 
 板端实测（CM3588）：新探针输出 `GL_SRC=system GL_DRIVER=panfrost
 GL_LIBDIR=/usr/local/lib64`——本镜像路线上 bundle 路径从此不再触发，mpv 直接用

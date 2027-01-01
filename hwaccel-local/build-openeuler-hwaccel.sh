@@ -238,7 +238,10 @@
 #        c. system 命中 /usr/local 时输出 GL_LIBDIR/GL_DRIDIR/GL_VKICD（同源整套，交
 #           mpv-auto 仅对 mpv 子进程局部注入，避免 stock libgbm 配 /usr/local dri 混染）；
 #           mpv-auto 注入条件从"GL_SRC=bundle"放宽为"探针给出 GL_LIBDIR"，不碰全局，
-#           与变更 B（tune 不再写 profile.d）同一口径。
+#           与变更 B（tune 不再写 profile.d）同一口径；
+#        d. 板验补漏（-16 首装实测）：GL_LIBDIR 尾随 glfallback/lib——libpipewire/libass
+#           等依赖闭包只随包发布，只给 /usr/local 会让 mpv "error while loading shared
+#           libraries"；闭包排后，mesa 仍同源优先。
 #===============================================================================
 set -euo pipefail
 
@@ -1149,6 +1152,10 @@ if [ "$GBM" = yes ] && dri_has_gpu_driver "$SYS_DRIDIR"; then
   case "$GL_HIT_DIR" in
     /usr/local/lib64/dri|/usr/local/lib/dri)
       GL_LIBDIR="${GL_HIT_DIR%/dri}"
+      # 系统命中 /usr/local 时仍要把包内非 mesa 依赖闭包一并给出：libpipewire/libass 等
+      # 只随 glfallback 发布，只给系统库路径 mpv 会 "error while loading shared
+      # libraries"（CM3588 装 -16 首验实测，缺 pipewire）。闭包目录排后，mesa 仍同源优先。
+      [ "$GLFALL" = yes ] && GL_LIBDIR="$GL_LIBDIR:$GLFALL_DIR/lib"
       GL_DRIDIR="$GL_HIT_DIR"
       GL_VKICD=$(ls "${GL_LIBDIR%/*}"/share/vulkan/icd.d/*.json 2>/dev/null | awk 'NR==1')
       ;;
