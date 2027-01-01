@@ -17,7 +17,7 @@
 #         /usr/local/bin/mpv-auto                  每次播放的会话×片源细化
 #       GL 兜底层（见 v2.3 变更）：
 #         /usr/local/share/rk-hwaccel/glfallback/    自带 mesa(libgbm/EGL/GLES/Vulkan+闭包)
-#           仅当系统自己给不出 GBM/EGL 时由探针判定、mpv-auto 与 profile.d 挂载；
+#           仅当系统自己给不出 GBM/EGL 时由探针判定、只经 mpv-auto 局部 export 挂载（变更 B 后不再写 profile.d）；
 #           刻意不进 /usr/local/lib——mesa 的 gbm/egl/dri 必须同源，混版本比没 GL 更糟
 #
 # 设计原则：
@@ -225,6 +225,20 @@
 #      swrast、包内兜底也不可用"的机器照发 gpu-next+零拷贝档，实际落到软件光栅
 #      （13b 警告的"像 GPU 生效却更慢"的桌面版）。改为桌面/无头同一判据 GL_GPU，
 #      不可用一律降级，桌面自然退回 xv/wlshm；GL_SRC=bundle 的裸板桌面不受影响。
+#  28) 探针补识别 /usr/local 体系（【变更 A】，本仓 openEuler 镜像实测）：镜像把自建
+#      Mesa 25.0.7（含 panthor/panfrost）装在 /usr/local/lib64，而 SYS_DRIDIR/GBM 目录/
+#      DRI_DIRS 三处候选只查发行版路径，整机被判"系统无 GPU 用户态"→ GL_SRC=bundle，
+#      mpv 白背 24.2.8 兜底 mesa。修法三层：
+#        a. 三处候选目录补 /usr/local/{lib64,lib}/{dri,gbm}，排在发行版路径之后，
+#           stock mesa 在时永远优先；
+#        b. megadrivers 误杀修复：mesa 25 的 panfrost/panthor/swrast_dri.so 同指
+#           libdril_dri.so，旧"比 inode"把真驱动判成 swrast 别名。同 inode 时再用导出
+#           符号 __driDriverGetExtensions_<drv> 裁一刀（grep .so 的 .dynstr，板上不依赖
+#           binutils）；发行版 swrast 硬链别名（rockchip_dri.so 那类）没有该符号照旧拦；
+#        c. system 命中 /usr/local 时输出 GL_LIBDIR/GL_DRIDIR/GL_VKICD（同源整套，交
+#           mpv-auto 仅对 mpv 子进程局部注入，避免 stock libgbm 配 /usr/local dri 混染）；
+#           mpv-auto 注入条件从"GL_SRC=bundle"放宽为"探针给出 GL_LIBDIR"，不碰全局，
+#           与变更 B（tune 不再写 profile.d）同一口径。
 #===============================================================================
 set -euo pipefail
 
@@ -1033,7 +1047,14 @@ LIBDIRS="/usr/local/lib /usr/local/lib64"
 #   全是指向 libdril_dri.so 的符号链接，解引用后 inode 又全部相同——比 inode 反而失真。
 # 结论：以内核绑定在 render 节点上的驱动名为准（sysfs 是唯一不会被打包技巧骗过的证据），
 #   DRI 文件只在拿不到 render 节点时作辅助判据。
-GPU=no; GPU_DRV=none; GPU_NODE=none; GBM=no; GPU_WHY="" 
+GPU=no; GPU_DRV=none; GPU_NODE=none; GBM=no; GPU_WHY=""
+# 【变更 A】mesa 25 megadrivers（gallium-loader）下 panfrost/panthor/swrast_dri.so 同指
+# 一个 libdril_dri.so，"比 inode"会把真 GPU 驱动判成 swrast 别名。一锤定音的判据是导出
+# 符号 __driDriverGetExtensions_<drv>：加载器里只有真编进该驱动才存在；grep .so 的
+# .dynstr 即可，板上不依赖 binutils。
+dri_mega_supports() {   # $1=解引用后的加载器路径 $2=驱动名
+  [ -e "$1" ] && grep -q -- "__driDriverGetExtensions_$2" "$1" 2>/dev/null
+}
 for n in /sys/class/drm/renderD*; do
   [ -e "$n" ] || continue
   drv=$(basename "$(readlink -f "$n/device/driver" 2>/dev/null)" 2>/dev/null)
@@ -1042,7 +1063,7 @@ for n in /sys/class/drm/renderD*; do
   esac
 done
 if [ "$GPU" != yes ]; then
-  DRI_DIRS="/usr/lib64/dri /usr/lib/aarch64-linux-gnu/dri /usr/lib/dri"
+  DRI_DIRS="/usr/lib64/dri /usr/lib/aarch64-linux-gnu/dri /usr/lib/dri /usr/local/lib64/dri /usr/local/lib/dri"
   SW_INODE=""
   for d in $DRI_DIRS; do
     t=$(readlink -f "$d/swrast_dri.so" 2>/dev/null)   # 必须解引用：符号链接自身 inode 无意义
@@ -1054,11 +1075,13 @@ if [ "$GPU" != yes ]; then
       t=$(readlink -f "$d/${drv}_dri.so" 2>/dev/null)
       [ -n "$t" ] && [ -f "$t" ] || continue
       inode=$(stat -c %i "$t" 2>/dev/null)
-      [ -n "$inode" ] && [ "$inode" != "$SW_INODE" ] && { GPU=yes; GPU_DRV=$drv; break; }
+      if [ -n "$inode" ] && [ "$inode" != "$SW_INODE" ]; then GPU=yes; GPU_DRV=$drv; break; fi
+      # 与 swrast 同 inode 时再过一道 megadrivers 符号判据（变更 A）
+      [ -n "$inode" ] && [ "$inode" = "$SW_INODE" ] && dri_mega_supports "$t" "$drv" && { GPU=yes; GPU_DRV=$drv; break; }
     done
   done
 fi
-for d in /usr/lib64/gbm /usr/lib/aarch64-linux-gnu/gbm /usr/lib/gbm; do
+for d in /usr/lib64/gbm /usr/lib/aarch64-linux-gnu/gbm /usr/lib/gbm /usr/local/lib64/gbm /usr/local/lib/gbm; do
   ls "$d"/*.so >/dev/null 2>&1 && { GBM=yes; break; }
 done
 # ---------- GL 用户态出处：系统 mesa 还是本包自带的兜底层 ----------
@@ -1068,7 +1091,11 @@ done
 GLFALL_DIR=${GLFALL_DIR:-/usr/local/share/rk-hwaccel/glfallback}
 GLFALL=no
 [ -e "$GLFALL_DIR/lib/libgbm.so.1" ] && [ -e "$GLFALL_DIR/lib/libEGL.so.1" ] && GLFALL=yes
-SYS_DRIDIR="/usr/lib64/dri /usr/lib/aarch64-linux-gnu/dri /usr/lib/dri"
+# 【变更 A】候选补 /usr/local/{lib64,lib}/dri：本项目 openEuler 镜像把自建 Mesa 25.0.7
+# （含 panthor/panfrost）装在 /usr/local，只查发行版路径会把整机判成"系统无 GL"、降级
+# GL_SRC=bundle 白背 24.2.8。排在发行版路径之后，stock mesa 在时永远优先；包内
+# glfallback 在 /usr/local/share/rk-hwaccel/ 下、不在本候选集，不会自己认自己。
+SYS_DRIDIR="/usr/lib64/dri /usr/lib/aarch64-linux-gnu/dri /usr/lib/dri /usr/local/lib64/dri /usr/local/lib/dri"
 GL_LIBDIR=""; GL_DRIDIR=""; GL_VKICD=""
 # "看到 libgbm"不等于"有 GPU 用户态"（openEuler 24.03 SP4 板上实测）：它的 mesa 24.0.3
 # 里根本没有 panfrost_dri.so，dri 目录只有 kms_swrast/swrast，而那个 rockchip_dri.so 是
@@ -1083,6 +1110,7 @@ case "$GPU_DRV" in
   *)                GL_NAMES="panfrost panthor lima" ;;   # 内核证据缺失时按常见开源驱动名找
 esac
 GL_HIT=""
+GL_HIT_DIR=""
 dri_has_gpu_driver() {   # $1=候选 dri 目录（空格分隔） $2=trust 时只认驱动名（包内兜底层用）
   local d n t i swi=""
   if [ "${2:-}" != trust ]; then
@@ -1100,9 +1128,13 @@ dri_has_gpu_driver() {   # $1=候选 dri 目录（空格分隔） $2=trust 时�
       # 驱动"。这个名字由 Step 10 的 -Dgallium-drivers=panfrost 真编出来（GATE-GL 指名
       # 校验过，缺了直接 die），所以这里认名字就是认构建事实。系统目录仍要防发行版的
       # 硬链接别名（openEuler 把 swrast 链成 rockchip_dri.so 那类），保持原判定。
-      [ "${2:-}" = trust ] && { GL_HIT=$n; return 0; }
+      [ "${2:-}" = trust ] && { GL_HIT=$n; GL_HIT_DIR=$d; return 0; }
       i=$(stat -c %i "$t" 2>/dev/null)
-      { [ -z "$i" ] || [ "$i" != "$swi" ]; } && { GL_HIT=$n; return 0; }
+      { [ -z "$i" ] || [ "$i" != "$swi" ]; } && { GL_HIT=$n; GL_HIT_DIR=$d; return 0; }
+      # 【变更 A】同 inode 未必是发行版硬链接别名：mesa 25 megadrivers 里
+      # panfrost/panthor/swrast_dri.so 本就同指 libdril_dri.so。用导出符号再裁一刀；
+      # 发行版 swrast 硬链别名（rockchip_dri.so 那类）没有该符号，照旧被拦。
+      dri_mega_supports "$t" "$n" && { GL_HIT=$n; GL_HIT_DIR=$d; return 0; }
     done
   done
   return 1
@@ -1110,6 +1142,17 @@ dri_has_gpu_driver() {   # $1=候选 dri 目录（空格分隔） $2=trust 时�
 GL_GPU=no; GL_DRIVER=none; GL_SRC=none; GL_WHY=""
 if [ "$GBM" = yes ] && dri_has_gpu_driver "$SYS_DRIDIR"; then
   GL_SRC=system; GL_GPU=yes; GL_DRIVER=$GL_HIT
+  # 【变更 A】命中在 /usr/local（源码安装/镜像自建 mesa）：仍是系统同源 mesa，但默认
+  # loader 路径给不出这一整套，需把出处经 GL_LIBDIR/GL_DRIDIR 交给 mpv-auto 做 mpv 进程
+  # 局部注入——否则发行版 stock libgbm 会去配 /usr/local 的 dri，跨版本混染。只局部、
+  # 不进任何全局环境变量（与变更 B 同一口径）。
+  case "$GL_HIT_DIR" in
+    /usr/local/lib64/dri|/usr/local/lib/dri)
+      GL_LIBDIR="${GL_HIT_DIR%/dri}"
+      GL_DRIDIR="$GL_HIT_DIR"
+      GL_VKICD=$(ls "${GL_LIBDIR%/*}"/share/vulkan/icd.d/*.json 2>/dev/null | awk 'NR==1')
+      ;;
+  esac
 elif [ "$GLFALL" = yes ] && dri_has_gpu_driver "$GLFALL_DIR/lib/dri" trust; then
   GL_SRC=bundle; GL_GPU=yes; GL_DRIVER=$GL_HIT; GBM=yes   # 下游按"有 GBM"处理，出处由 GL_SRC 说明
   GL_LIBDIR="$GLFALL_DIR/lib"
@@ -1800,15 +1843,21 @@ fi
 
 dlog "执行: $MPV $VO_ARGS --hwdec=$HW $*"
 # 参数顺序：探测出的档位在前，用户自带参数在后 → 用户显式选项始终覆盖自动决策
-# GL 兜底层：系统自己给不出 GBM/EGL 时（裸 vendor 镜像实测）用本包自带的那份。
-# 只有探针判定 GL_SRC=bundle 才挂——桌面机继续走系统 mesa，绝不跨版本混染。
-if [ "${GL_SRC:-none}" = bundle ] && [ -n "${GL_LIBDIR:-}" ]; then
+# GL 出处局部注入：探针给出明确出处目录才挂——bundle=包内兜底 mesa；system 且命中
+# /usr/local（镜像自建 mesa，变更 A）时同样注入，两者都整套同源、绝不跨版本混染。
+# 条件从"GL_SRC=bundle"放宽为"探针给出 GL_LIBDIR"；仍只 export 到 mpv 子进程，
+# 绝不写 /etc/profile.d（变更 B 口径，桌面机默认环境一动不动）。
+if [ -n "${GL_LIBDIR:-}" ]; then
   export LD_LIBRARY_PATH="$GL_LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   export LIBGL_DRIVERS_PATH="${GL_DRIDIR:-$GL_LIBDIR/dri}"
   if [ -n "${GL_VKICD:-}" ] && [ "${VK_OK:-no}" = yes ]; then
     export VK_DRIVER_FILES="$GL_VKICD" VK_ICD_FILENAMES="$GL_VKICD"
   fi
-  dlog "启用包内 GL 兜底层：$GL_LIBDIR"
+  if [ "${GL_SRC:-none}" = bundle ]; then
+    dlog "启用包内 GL 兜底层：$GL_LIBDIR"
+  else
+    dlog "启用系统本地 mesa（/usr/local）：$GL_LIBDIR"
+  fi
 fi
 
 if [ "$ZC_TRIAL" = yes ] && [ -z "${MPV_HWDEC:-}" ] && [ "${MPV_ZC_TRIAL:-1}" = 1 ]; then
