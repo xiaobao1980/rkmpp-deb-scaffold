@@ -23,6 +23,7 @@ MPP + librga + ffmpeg-rockchip + mpv 0.41，X11 / Wayland 双后端，GNOME / Xf
 deb 五路是**各发行版基座原生编译**，Depends 按本机 SONAME 反查生成，包内 build-info 记 `DISTRO=`；
 拿错袋装得上但 rkmpp-verify 会 WARN，请到 Release 换对应发行版那份。
 openEuler 是 rpm 系无 dpkg，走独立的 tar.gz 流水线（自闭环装进 `/usr/local`，跨发行版通用）。
+板端日常使用（播放入口/硬解确认/3576 能力口径）见 [docs/RK3576播放使用说明.md](docs/RK3576播放使用说明.md)。
 
 ## openEuler 24.03 LTS SP4 安装
 
