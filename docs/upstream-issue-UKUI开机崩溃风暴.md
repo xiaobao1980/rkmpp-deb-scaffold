@@ -70,6 +70,10 @@ ssh root@<板> 'pgrep -c ukui-kwin_x11; coredumpctl list --no-pager | grep -c uk
 **结论：镜像（integrate-desktop）无责，本 issue 应据此改判回评/关闭**；
 原"建议 1"的 kwin 存活自检门禁仍值得保留（防同类 LD 污染回归）。
 
+**关闭记录（2027-01-01）**：变更 B/A/闭包/C/D 全链随 `v2026.10.25-19` 发布并在
+CM3588 板验通过（含整机重启两遍 tune 链路），已带收尾评论关闭
+openeuler-rockchip-builds#2（reason=completed）。
+
 ## 第二层遗留（与本 issue 无关，建议另报 UKUI 上游）
 
 崩溃修好后仍"无壁纸/无桌面图标"，是 peony-qt-desktop（peony-3.10.0）桌面视图
