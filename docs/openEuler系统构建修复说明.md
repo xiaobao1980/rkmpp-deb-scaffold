@@ -20,7 +20,7 @@
 | 4 | ffmpeg 10bit NV15 pitch 错位花屏 | 解码输出 | **已修** | rev 10 撤销 `<<=1` 错误补丁，原生 pitch=4864 字节 |
 | 5 | AV1 走不了 rkmpp 硬解 | 解码器抢占 | **已修** | mpv.conf `vd=av1` 绕开编入的 libdav1d |
 | 6 | `vo=gpu-next` 渲染帧失败 | Mesa/libplacebo | **已规避** | 默认钉 `vo=gpu`；根因在 Mesa 24.2/25.0，27 已修 |
-| 7 | UKUI 开机崩溃风暴（黑屏只剩鼠标） | 桌面组件 | **未修** | 独立问题，issue#2 跟踪 |
+| 7 | UKUI 开机崩溃风暴（黑屏只剩鼠标） | scaffold tune 全局 LD 注入 | **已修**（v2026.10.25-15） | tune 不再写全局 profile.d，改包装脚本局部注入（§5.1） |
 | 8 | tune 探针把桌面机误判成 tty 档 | scaffold 探针 | **待修** | issue#2（scaffold）已提 has_desktop() 方案 |
 | 9 | panfrost 路线在 vendor 内核 panic | 内核/GPU | **已封死** | 只能走 panthor，勿改 dtb compatible |
 
@@ -172,7 +172,8 @@ su - "$DEFAULT_USER" -c 'eglinfo -B' | grep -q 'driver name: panthor' \
   的驱动清单，一眼看出实体编进了哪些 DRI 名；
 - panfrost 回退项在 vendor 内核上应移除或标注仅限 mainline（见 §4）；
 - 桌面镜像收尾加 UKUI 自检：lightdm 起后 60s 内 `pgrep ukui-kwin_x11`
-  必须存活，否则串口打 coredumpctl 摘要——"黑屏只剩鼠标"对用户零信息量。
+  必须存活，否则串口打 coredumpctl 摘要——"黑屏只剩鼠标"对用户零信息量
+  （根因虽已改判为 §5.1 的打包侧 LD 注入，自检门禁仍值得保留，防同类回归）。
 
 ---
 
@@ -187,15 +188,32 @@ RK3588 的 Mali-G610 是 CSF 架构，JM 驱动路线在此内核上走不通，
 
 ## 5. 未决问题
 
-### 5.1 UKUI 开机崩溃风暴（issue：openeuler-rockchip-builds#2）
+### 5.1 UKUI 开机崩溃风暴（根因已改判，v2026.10.25-15 修复）
 
-lightdm 18:45:36 启动后 5 秒内连环 SIGSEGV：ukui-kwin_x11（1.0.5-8.oe2403sp4）、
-ukui-panel（3.1.0-14）、ukui-search、ukui-flash-disk、
+现象：lightdm 18:45:36 启动后 5 秒内连环 SIGSEGV——ukui-kwin_x11
+（1.0.5-8.oe2403sp4）、ukui-panel（3.1.0-14）、ukui-search、ukui-flash-disk、
 ukui-volume-control-applet-qt，各崩 3+ 次、systemd 拉起→再崩。
 与 GPU 用户态修复状态无关（软件渲染态/硬件渲染态均复现）。
-疑点：kwin 4.x 系老代码在 aarch64+Qt 组合的初始化崩溃；或
-ukui-session-manager 拉起 D-Bus 服务未就绪时空指针。
-待办：装 ukui-*-debuginfo 收集带符号栈（板端无 gdb，本次未取）。
+
+**初判（错）**：kwin 4.x 系老代码在 aarch64+Qt 组合的初始化崩溃，
+或 ukui-session-manager 的 D-Bus 时序问题（openeuler-rockchip-builds#2 按此上报）。
+
+**改判（rk3576 适配验证实测，提交 30a8f23）**：真凶是 scaffold 自己的
+`rk-hwaccel-tune`——GL_SRC=bundle 时它往 `/etc/profile.d/rk-hwaccel-glfallback.sh`
+注入全局 `LD_LIBRARY_PATH` 指向 glfallback 目录；该目录自带
+`libglib-2.0`/`libglapi`，被**所有登录进程**优先 LD 加载后 shadow 系统 glib2，
+UKUI/Qt 全家桶启动即 SIGSEGV。桌面崩溃风暴是打包侧自伤，不是镜像/上游缺陷。
+
+**修复（v2026.10.25-15）**：
+- tune 不再写全局 profile.d，并自愈式删除历史遗留的
+  `rk-hwaccel-glfallback.sh`（升级即止血）；
+- bundle 环境改由 mpv-auto / ffprobe 包装脚本调 `rk-hwaccel-env`
+  做**进程内局部注入**，只影响播放链自身；
+- openEuler 镜像路线 `/usr/local/lib64` 已进 ld.so 缓存，手工敲 mpv 不受影响。
+
+装机端若还装了 ≤-14 代 tar 且桌面崩溃：删掉
+`/etc/profile.d/rk-hwaccel-glfallback.sh` 后重登即可恢复，或升级到 -15。
+openeuler-rockchip-builds#2 应据此改判回评（镜像侧无责）。
 
 ### 5.2 tune 探针桌面误判（issue：rkmpp-deb-scaffold#2）
 
@@ -275,3 +293,4 @@ tag 优先流程首次全绿代次，核验结果：
 | 2026-12-31 | UKUI 崩溃风暴 coredump 取证；tune 探针误判定位；三份 issue 发布；工作流补 permissions |
 | 2027-01-01 | 四片源全量复测通过（含 AV1 受控重试）；"重刷+装 -13 tar"模拟实验（摘链仍正常，靠镜像 Mesa 25.0.7 兜底）；PKG_REV 对齐 rev 14 发新代次；issue#1 补三段门禁细节 |
 | 2027-01-01（晚） | v2026.10.25-14 两条流水线全绿，Release 全套资产首次自动齐（§7 核验表） |
+| 2027-01-01（更晚） | rk3576 适配验证把 UKUI 崩溃风暴改判为 tune 全局 LD 注入自伤；-15 代修复（提交 30a8f23），§5.1 同步改判 |
