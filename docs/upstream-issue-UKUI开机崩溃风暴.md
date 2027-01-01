@@ -65,7 +65,7 @@ ssh root@<板> 'pgrep -c ukui-kwin_x11; coredumpctl list --no-pager | grep -c uk
 - **-16（提交 778b736，变更 A）**：探针候选目录补 `/usr/local/{lib64,lib}/{dri,gbm}`
   并加 megadrivers 导出符号判据，本镜像路线直接判 `GL_SRC=system`，
   bundle 路径不再触发。板验补漏：`GL_LIBDIR` 尾随 `glfallback/lib` 依赖闭包
-  （libpipewire/libass 只随包发布），随下一发布代次（-17）出。
+  （libpipewire/libass 只随包发布），随 v2026.10.25-18 出（-17 的 tag 打在该修复之前，其 tar 不带闭包，勿装）。
 
 **结论：镜像（integrate-desktop）无责，本 issue 应据此改判回评/关闭**；
 原"建议 1"的 kwin 存活自检门禁仍值得保留（防同类 LD 污染回归）。
